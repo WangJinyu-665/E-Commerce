@@ -7,6 +7,7 @@ import { User } from '../App';
 import { Order, SellListing } from '../components/ClientDashboard';
 import { AdminOrder, Customer, Vehicle, CustomRequest, SellSubmission } from '../components/AdminDashboard';
 import { CarListing } from '../components/CarEcommerce';
+import { encryptPassword, decryptPassword } from './password';
 
 /**
  * 将 Nocoly 用户数据转换为前端 User 格式
@@ -22,30 +23,36 @@ export const transformUserFromNocoly = (nocolyData: any): User => {
 
 /**
  * 将前端用户数据转换为 Nocoly 格式
+ * 注意：密码在传输过程中会被加密，但存储到 Nocoly 的是原始密码
  */
 export const transformUserToNocoly = (userData: {
   name: string;
   email: string;
   password: string;
   phone: string;
-  address: string;
-  passportNumber: string;
-  nationalId: string;
+  whatsApp: string;
   role?: string;
-  passportFile?: string;
-  nationalIdFile?: string;
 }): Record<string, any> => {
+  // 如果密码是加密的（长度较长，包含特殊字符），则解密为原始密码
+  // 否则直接使用原始密码
+  let finalPassword = userData.password;
+  
+  // 简单判断：如果密码看起来像是加密后的（长度>20），尝试解密
+  // 如果解密失败，说明是原始密码，直接使用
+  if (userData.password && userData.password.length > 20) {
+    const decrypted = decryptPassword(userData.password);
+    if (decrypted) {
+      finalPassword = decrypted;
+    }
+  }
+  
   return {
     name: userData.name,
     email: userData.email,
-    password: userData.password,
+    password: finalPassword, // 存储原始密码到 Nocoly
     phone: userData.phone,
-    address: userData.address,
-    passportNumber: userData.passportNumber,
-    nationalId: userData.nationalId,
+    whatsApp: userData.whatsApp,
     role: userData.role || 'client',
-    passportFile: userData.passportFile,
-    nationalIdFile: userData.nationalIdFile,
     registeredDate: new Date().toISOString().split('T')[0],
   };
 };
@@ -108,11 +115,11 @@ export const transformOrderFromNocoly = (nocolyData: any): Order => {
   };
 
   const price = parseNumber(nocolyData.price);
-  const shippingCost = parseNumber(nocolyData.shippingCost);
+  const ServicesGalore = parseNumber(nocolyData.ServicesGalore || nocolyData.shippingCost); // 兼容新旧字段名
   let totalPrice = parseNumber(nocolyData.totalPrice);
-  // 兜底：如果 TotalPrice 映射/返回异常，至少用 price+shippingCost 做展示，避免一直 0
-  if ((!totalPrice || totalPrice === 0) && (price !== 0 || shippingCost !== 0)) {
-    totalPrice = price + shippingCost;
+  // 兜底：如果 TotalPrice 映射/返回异常，至少用 price+ServicesGalore 做展示，避免一直 0
+  if ((!totalPrice || totalPrice === 0) && (price !== 0 || ServicesGalore !== 0)) {
+    totalPrice = price + ServicesGalore;
   }
 
   // 解析关联字段：assignedSalesman 和 assignedLogistics（关联 Employees 表）
@@ -161,6 +168,45 @@ export const transformOrderFromNocoly = (nocolyData: any): Order => {
     }
   }
 
+  // 状态值映射：将Nocoly中的状态值（可能包含空格、大小写不一致）转换为前端格式
+  const normalizeStatus = (status: any): Order['status'] => {
+    if (!status) return 'at_the_supplier';
+    const s = String(status).trim();
+    // 映射关系：Nocoly显示值 -> 前端值
+    const statusMap: Record<string, Order['status']> = {
+      'At the Supplier': 'at_the_supplier',
+      'at the supplier': 'at_the_supplier',
+      'At The Supplier': 'at_the_supplier',
+      'Chinise port': 'chinese_port',
+      'chinise port': 'chinese_port',
+      'Chinise Port': 'chinese_port',
+      'Chinese port': 'chinese_port',
+      'chinese port': 'chinese_port',
+      'Intransit': 'in_transit',
+      'intransit': 'in_transit',
+      'In Transit': 'in_transit',
+      'in transit': 'in_transit',
+      'Algerian Port': 'algerian_port',
+      'algerian port': 'algerian_port',
+      'Costom clearance': 'custom_clearance',
+      'costom clearance': 'custom_clearance',
+      'Custom clearance': 'custom_clearance',
+      'custom clearance': 'custom_clearance',
+      'Arrived To Algerien Port': 'arrived_to_algerian_port',
+      'arrived to algerien port': 'arrived_to_algerian_port',
+      'Arrived To Algerian Port': 'arrived_to_algerian_port',
+      'arrived to algerian port': 'arrived_to_algerian_port',
+      // 兼容已有的下划线格式
+      'at_the_supplier': 'at_the_supplier',
+      'chinese_port': 'chinese_port',
+      'in_transit': 'in_transit',
+      'algerian_port': 'algerian_port',
+      'custom_clearance': 'custom_clearance',
+      'arrived_to_algerian_port': 'arrived_to_algerian_port',
+    };
+    return statusMap[s] || (statusMap[s.toLowerCase()] || 'at_the_supplier');
+  };
+
   return {
     id: nocolyData.id || nocolyData._id || '',
     // 自动编号：用于前端展示（替代 rowid 显示）
@@ -170,11 +216,11 @@ export const transformOrderFromNocoly = (nocolyData: any): Order => {
     carYear: parseYear(nocolyData.carYear),
     orderType: (nocolyData.orderType || 'existing') as 'existing' | 'custom',
     price,
-    shippingCost,
+    ServicesGalore,
     totalPrice,
-    status: (nocolyData.status || 'negotiation') as Order['status'],
+    status: normalizeStatus(nocolyData.status),
     orderDate: nocolyData.orderDate || '',
-    paymentStatus: (nocolyData.paymentStatus || 'pending') as 'pending' | 'paid' | 'refunded',
+    paymentStatus: nocolyData.paymentStatus as 'pending' | 'paid' | 'refunded' | undefined,
     // Nocoly ContractSigned 为下拉文本（Yes/No），不能用 Boolean("No") 解析
     contractSigned: parseYesNoBoolean(nocolyData.contractSigned),
     // 关联字段：assignedSalesman 和 assignedLogistics（关联 Employees 表）
@@ -194,6 +240,7 @@ export const transformOrderFromNocoly = (nocolyData: any): Order => {
       contract: nocolyData.contractFile,
       billOfLading: nocolyData.billOfLadingFile,
       inspectionReport: nocolyData.inspectionReportFile,
+      identityDocuments: nocolyData.identityDocuments,
     },
   };
 };
@@ -215,20 +262,19 @@ export const transformOrderToNocoly = (orderData: Partial<Order> & {
     carYear: orderData.carYear || 0,
     orderType: orderData.orderType || 'existing',
     price: orderData.price || 0,
-    shippingCost: orderData.shippingCost || 0,
+    ServicesGalore: orderData.ServicesGalore || 0,
     totalPrice: orderData.totalPrice || 0,
-    status: orderData.status || 'negotiation',
+    status: orderData.status || 'at_the_supplier',
     orderDate: orderData.orderDate || new Date().toISOString().split('T')[0],
-    paymentStatus: orderData.paymentStatus || 'pending',
-    contractSigned: contractSignedValue,
+    paymentStatus: orderData.paymentStatus, // 添加 paymentStatus 字段
+    preferredPortOfArrival: (orderData as any).preferredPortOfArrival,
+    paymentMethods: (orderData as any).paymentMethods,
+    identityDocuments: (orderData as any).identityDocuments,
     // 关联字段：写入 Employees.rowid（如果提供了 assignedSalesmanId/assignedLogisticsId）
     assignedSalesman: orderData.assignedSalesmanId || orderData.assignedSalesman || undefined,
     assignedLogistics: orderData.assignedLogisticsId || orderData.assignedLogistics || undefined,
     containerNumber: orderData.tracking?.containerNumber,
     vesselName: orderData.tracking?.vesselName,
-    // ClientDashboard 的 Order.tracking 不含港口字段；AdminDashboard 的订单可直接传对应字段到后端/明道云
-    departurePort: (orderData as any).tracking?.departurePort,
-    arrivalPort: (orderData as any).tracking?.arrivalPort,
     departureDate: orderData.tracking?.departureDate,
     arrivalDate: orderData.tracking?.arrivalDate,
     currentLocation: orderData.tracking?.currentLocation,
@@ -369,36 +415,45 @@ export const transformVehicleFromNocoly = (nocolyData: any): CarListing => {
     year: parseYear(nocolyData.year),
     price: Number(nocolyData.price) || 0,
     type: (nocolyData.type || 'new') as 'new' | 'used',
-    source: (nocolyData.source || 'company') as 'company' | 'client',
+    source: 'company' as 'company' | 'client', // Vehicles 表中的车辆都是公司库存
     image: extractFirstFileUrl(nocolyData.image),
     mileage: nocolyData.mileage ? Number(nocolyData.mileage) : undefined,
     fuelType: nocolyData.fuelType || '',
     transmission: nocolyData.transmission || '',
     description: nocolyData.description || '',
-    seller: nocolyData.seller,
+    // seller 字段已从 Vehicles 表中移除
     stock: Number(nocolyData.stock) || 0,
+    carCategory: nocolyData.carCategory,
+    carColor: nocolyData.carColor,
+    engine: nocolyData.engine,
   };
 };
 
 /**
  * 将前端车辆数据转换为 Nocoly 格式
  */
-export const transformVehicleToNocoly = (vehicleData: Partial<CarListing>): Record<string, any> => {
+export const transformVehicleToNocoly = (vehicleData: Partial<CarListing> & {
+  carCategory?: string;
+  carColor?: string;
+  engine?: string;
+}): Record<string, any> => {
   return {
+    carCategory: (vehicleData as any).carCategory,
     brand: vehicleData.brand || '',
     model: vehicleData.model || '',
     year: vehicleData.year || 0,
+    carColor: (vehicleData as any).carColor,
     price: vehicleData.price || 0,
     stock: vehicleData.stock || 0,
     type: vehicleData.type || 'new',
-    source: vehicleData.source || 'company',
+    // source 字段已移除，Vehicles 表中的车辆都是公司库存
     fuelType: vehicleData.fuelType || '',
     transmission: vehicleData.transmission || '',
+    engine: (vehicleData as any).engine,
     mileage: vehicleData.mileage,
     description: vehicleData.description || '',
     image: vehicleData.image || '',
-    seller: vehicleData.seller,
-    verified: vehicleData.source === 'client',
+    // seller 字段已从 Vehicles 表中移除
   };
 };
 
@@ -411,11 +466,8 @@ export const transformCustomerFromNocoly = (nocolyData: any): Customer => {
     name: nocolyData.name || '',
     email: nocolyData.email || '',
     phone: nocolyData.phone || '',
-    passportNumber: nocolyData.passportNumber || '',
-    nationalId: nocolyData.nationalId || '',
     registeredDate: nocolyData.registeredDate || '',
     totalOrders: Number(nocolyData.totalOrders) || 0,
-    assignedTeam: nocolyData.assignedTeam,
   };
 };
 
@@ -498,30 +550,40 @@ export const transformCustomRequestFromNocoly = (nocolyData: any): CustomRequest
 export const transformCustomRequestToNocoly = (requestData: {
   customerId: string;
   customerName: string;
+  carCategory?: string;
   brand: string;
   model: string;
   year: string;
-  budget: number;
+  carColor?: string;
   maxMileage?: string;
   fuelType?: string;
   transmission?: string;
-  condition?: string;
+  type?: string;
   port?: string;
   additionalRequirements?: string;
+  passportNumber?: string;
+  nationalId?: string;
+  passportFile?: string;
+  nationalIdFile?: string;
 }): Record<string, any> => {
   return {
     customerId: requestData.customerId,
     customerName: requestData.customerName,
+    carCategory: requestData.carCategory,
     brand: requestData.brand,
     model: requestData.model,
     year: requestData.year,
-    budget: requestData.budget,
+    carColor: requestData.carColor,
     maxMileage: requestData.maxMileage,
     fuelType: requestData.fuelType,
     transmission: requestData.transmission,
-    condition: requestData.condition,
+    type: requestData.type,
     port: requestData.port,
     additionalRequirements: requestData.additionalRequirements,
+    passportNumber: requestData.passportNumber,
+    nationalId: requestData.nationalId,
+    passportFile: requestData.passportFile,
+    nationalIdFile: requestData.nationalIdFile,
     status: 'pending',
     requestDate: new Date().toISOString().split('T')[0],
   };
@@ -644,6 +706,44 @@ export const transformSellListingFromNocoly = (nocolyData: any): SellListing => 
   const originalOrder = parseAssoc(nocolyData.originalOrderId);
   const photos = parseAttachmentUrls(nocolyData.photos);
 
+  // 状态值规范化：将Nocoly中的状态值（可能包含空格、大小写不一致）转换为前端格式
+  const normalizeSellListingStatus = (status: any): SellListing['status'] => {
+    if (!status) return 'pending';
+    const s = String(status).trim();
+    // 映射关系：Nocoly显示值 -> 前端值
+    const statusMap: Record<string, SellListing['status']> = {
+      'pending': 'pending',
+      'Pending': 'pending',
+      'PENDING': 'pending',
+      'At the Supplier': 'At the Supplier',
+      'at the supplier': 'At the Supplier',
+      'At The Supplier': 'At the Supplier',
+      'AT THE SUPPLIER': 'At the Supplier',
+      'Chinise port': 'Chinise port',
+      'chinise port': 'Chinise port',
+      'Chinise Port': 'Chinise port',
+      'CHINISE PORT': 'Chinise port',
+      'Chinese port': 'Chinise port', // 兼容拼写变体
+      'Intransit': 'Intransit',
+      'intransit': 'Intransit',
+      'INTRANSIT': 'Intransit',
+      'In Transit': 'Intransit', // 兼容空格变体
+      'Algerian Port': 'Algerian Port',
+      'algerian port': 'Algerian Port',
+      'ALGERIAN PORT': 'Algerian Port',
+      'Costom clearance': 'Costom clearance',
+      'costom clearance': 'Costom clearance',
+      'Costom Clearance': 'Costom clearance',
+      'COSTOM CLEARANCE': 'Costom clearance',
+      'Custom clearance': 'Costom clearance', // 兼容拼写变体
+      'At the Client place': 'At the Client place',
+      'at the client place': 'At the Client place',
+      'At The Client Place': 'At the Client place',
+      'AT THE CLIENT PLACE': 'At the Client place',
+    };
+    return statusMap[s] || (statusMap[s.toLowerCase()] || 'pending');
+  };
+
   return {
     id: nocolyData.id || nocolyData._id || '',
     // 原始订单：关联字段经常返回对象/数组/JSON字符串，这里统一抽取 rowid 与展示名
@@ -656,9 +756,14 @@ export const transformSellListingFromNocoly = (nocolyData: any): SellListing => 
     mileage: Number(nocolyData.mileage) || 0,
     condition: nocolyData.condition || '',
     description: nocolyData.description || '',
-    status: (nocolyData.status || 'pending') as SellListing['status'],
+    status: normalizeSellListingStatus(nocolyData.status),
     submittedDate: nocolyData.submittedDate || '',
     feedback: nocolyData.feedback,
+    carCategory: nocolyData.carCategory,
+    carColor: nocolyData.carColor,
+    engine: nocolyData.engine,
+    fuelType: nocolyData.fuelType,
+    transmission: nocolyData.transmission,
     // 这里存图片 URL（用于前端展示）
     photos,
   };
@@ -676,10 +781,12 @@ export const transformSellListingToNocoly = (listingData: {
   year: number;
   askingPrice: number;
   mileage: number;
-  condition: string;
   description: string;
   fuelType?: string;
   transmission?: string;
+  carCategory?: string;
+  carColor?: string;
+  engine?: string;
   photos?: string[];
 }): Record<string, any> => {
   return {
@@ -691,10 +798,12 @@ export const transformSellListingToNocoly = (listingData: {
     year: listingData.year,
     askingPrice: listingData.askingPrice,
     mileage: listingData.mileage,
-    condition: listingData.condition,
     description: listingData.description,
     fuelType: listingData.fuelType,
     transmission: listingData.transmission,
+    carCategory: listingData.carCategory,
+    carColor: listingData.carColor,
+    engine: listingData.engine,
     status: 'pending',
     submittedDate: new Date().toISOString().split('T')[0],
     photos: listingData.photos || [],

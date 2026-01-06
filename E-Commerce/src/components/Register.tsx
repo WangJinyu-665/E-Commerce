@@ -5,9 +5,10 @@ import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Alert, AlertDescription } from './ui/alert';
-import { Upload, AlertCircle } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import { customerService, userService } from '../services/nocoly.service';
 import { transformUserFromNocoly, transformUserToNocoly } from '../utils/dataTransform';
+import { encryptPassword, decryptPassword } from '../utils/password';
 
 interface RegisterProps {
   onRegister: (user: User) => void;
@@ -21,12 +22,8 @@ export function Register({ onRegister, onSwitchToLogin }: RegisterProps) {
     password: '',
     confirmPassword: '',
     phone: '',
-    address: '',
-    passportNumber: '',
-    nationalId: '',
+    whatsApp: '',
   });
-  const [passportFile, setPassportFile] = React.useState<File | null>(null);
-  const [idFile, setIdFile] = React.useState<File | null>(null);
   const [error, setError] = React.useState('');
   const [success, setSuccess] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
@@ -46,27 +43,22 @@ export function Register({ onRegister, onSwitchToLogin }: RegisterProps) {
       return;
     }
 
-    if (!passportFile || !idFile) {
-      setError('Please upload both Passport and National ID documents');
-      return;
-    }
-
     setLoading(true);
 
     try {
+      // 对密码进行加密（传输过程中的中间形态是加密的）
+      const encryptedPassword = encryptPassword(formData.password);
+      
       // TODO: 文件上传需要单独处理，这里先保存文件名
       // 实际应用中应该先上传文件到服务器，获取文件URL后再保存
+      // transformUserToNocoly 会自动将加密密码解密为原始密码存储到 Nocoly
       const userData = transformUserToNocoly({
         name: formData.fullName,
       email: formData.email,
-      password: formData.password, 
+        password: encryptedPassword, // 传输时是加密的，但存储到 Nocoly 时会解密为原始密码 
       phone: formData.phone,
-      address: formData.address,
-      passportNumber: formData.passportNumber,
-      nationalId: formData.nationalId,
+      whatsApp: formData.whatsApp,
         role: 'client',
-        passportFile: passportFile.name,
-        nationalIdFile: idFile.name,
       });
 
       // 创建用户到 Nocoly
@@ -88,8 +80,6 @@ export function Register({ onRegister, onSwitchToLogin }: RegisterProps) {
                 customerId: userRowId,
                 email: formData.email,
                 phone: formData.phone,
-                passportNumber: formData.passportNumber,
-                nationalId: formData.nationalId,
                 registeredDate: new Date().toISOString().split('T')[0],
                 totalOrders: 0,
               });
@@ -120,17 +110,6 @@ export function Register({ onRegister, onSwitchToLogin }: RegisterProps) {
     }
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, type: 'passport' | 'id') => {
-    const file = e.target.files?.[0];
-    if (file) {
-      if (type === 'passport') {
-        setPassportFile(file);
-      } else {
-        setIdFile(file);
-      }
-    }
-  };
-
   return (
     <div className="flex items-center justify-center min-h-[calc(100vh-4rem)] px-4 py-8">
       <Card className="w-full max-w-2xl">
@@ -139,13 +118,6 @@ export function Register({ onRegister, onSwitchToLogin }: RegisterProps) {
           <CardDescription>Register to start ordering cars from China to Algeria</CardDescription>
         </CardHeader>
         <CardContent>
-          <Alert className="mb-6">
-            <AlertCircle className="h-4 w-4" />
-            <AlertDescription>
-              Required documents: Valid Passport and National ID (mandatory for export regulations)
-            </AlertDescription>
-          </Alert>
-
           <form onSubmit={handleSubmit} className="space-y-6">
             <div className="space-y-4">
               <h3 className="text-blue-600">Personal Information</h3>
@@ -185,87 +157,15 @@ export function Register({ onRegister, onSwitchToLogin }: RegisterProps) {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="address">Address *</Label>
+                  <Label htmlFor="whatsApp">WhatsApp *</Label>
                   <Input
-                    id="address"
+                    id="whatsApp"
                     type="text"
-                    placeholder="Algiers, Algeria"
-                    value={formData.address}
-                    onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                    placeholder="+213 XXX XXX XXX"
+                    value={formData.whatsApp}
+                    onChange={(e) => setFormData({ ...formData, whatsApp: e.target.value })}
                     required
                   />
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              <h3 className="text-blue-600">Identity Documents</h3>
-              
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="passportNumber">Passport Number *</Label>
-                  <Input
-                    id="passportNumber"
-                    type="text"
-                    placeholder="A12345678"
-                    value={formData.passportNumber}
-                    onChange={(e) => setFormData({ ...formData, passportNumber: e.target.value })}
-                    required
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="nationalId">National ID Number (NIN) *</Label>
-                  <Input
-                    id="nationalId"
-                    type="text"
-                    placeholder="123456789012345"
-                    value={formData.nationalId}
-                    onChange={(e) => setFormData({ ...formData, nationalId: e.target.value })}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="passport">Upload Passport Copy *</Label>
-                  <div className="border-2 border-dashed rounded-lg p-4 text-center">
-                    <Input
-                      id="passport"
-                      type="file"
-                      accept="image/*,.pdf"
-                      onChange={(e) => handleFileChange(e, 'passport')}
-                      className="hidden"
-                    />
-                    <label htmlFor="passport" className="cursor-pointer">
-                      <Upload className="w-8 h-8 mx-auto mb-2 text-gray-400" />
-                      {passportFile ? (
-                        <p className="text-sm text-green-600">{passportFile.name}</p>
-                      ) : (
-                        <p className="text-sm text-gray-600">Click to upload passport</p>
-                      )}
-                    </label>
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="nationalIdFile">Upload National ID Copy *</Label>
-                  <div className="border-2 border-dashed rounded-lg p-4 text-center">
-                    <Input
-                      id="nationalIdFile"
-                      type="file"
-                      accept="image/*,.pdf"
-                      onChange={(e) => handleFileChange(e, 'id')}
-                      className="hidden"
-                    />
-                    <label htmlFor="nationalIdFile" className="cursor-pointer">
-                      <Upload className="w-8 h-8 mx-auto mb-2 text-gray-400" />
-                      {idFile ? (
-                        <p className="text-sm text-green-600">{idFile.name}</p>
-                      ) : (
-                        <p className="text-sm text-gray-600">Click to upload ID</p>
-                      )}
-                    </label>
-                  </div>
                 </div>
               </div>
             </div>

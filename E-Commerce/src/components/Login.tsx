@@ -6,6 +6,7 @@ import { Label } from './ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { userService } from '../services/nocoly.service';
 import { transformUserFromNocoly } from '../utils/dataTransform';
+import { encryptPassword, decryptPassword } from '../utils/password';
 
 interface LoginProps {
   onLogin: (user: User) => void;
@@ -25,16 +26,34 @@ export function Login({ onLogin, onSwitchToRegister }: LoginProps) {
 
     try {
       // 从 Nocoly OpenAPI 获取用户信息进行验证
+      // 注意：密码在传输过程中会被加密（通过 HTTPS）
+      // Nocoly 中存储的是原始密码，所以直接使用原始密码比较
       const response = await userService.getUsers({ email });
       
       if (response.data && Array.isArray(response.data)) {
         const user = response.data.find((u: any) => {
-          // 注意：实际应用中密码应该在后端验证，这里仅作演示
+          // 比较原始密码（因为 Nocoly 存储的是原始密码）
           return u.email === email && u.password === password;
         });
 
     if (user) {
           const transformedUser = transformUserFromNocoly(user);
+          
+          // 更新最后登录时间
+          // 使用 user 的原始 rowid 或 id，因为 transformedUser.id 可能已经被转换
+          const userId = (user as any).rowid || (user as any).rowId || (user as any).id || (user as any)._id || transformedUser.id;
+          if (userId) {
+            try {
+              const currentDate = new Date().toISOString().split('T')[0]; // YYYY-MM-DD 格式
+              await userService.updateUser(userId, {
+                lastLoginDate: currentDate,
+              });
+            } catch (updateError) {
+              // 如果更新失败，不影响登录流程，只记录错误
+              console.error('Failed to update last login date:', updateError);
+            }
+          }
+          
           onLogin(transformedUser);
     } else {
       setError('Invalid email or password');

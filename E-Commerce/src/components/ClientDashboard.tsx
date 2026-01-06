@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Textarea } from './ui/textarea';
 import { Badge } from './ui/badge';
 import { Alert, AlertDescription } from './ui/alert';
-import { ShoppingCart, Upload, MessageSquare, FileText, CheckCircle, Package, Ship, AlertCircle, Download } from 'lucide-react';
+import { ShoppingCart, Upload, MessageSquare, FileText, CheckCircle, Package, Ship, AlertCircle, Download, RefreshCw, Clock } from 'lucide-react';
 import { orderService, sellListingService, supportTicketService, vehicleService } from '../services/nocoly.service';
 import {
   transformOrderFromNocoly,
@@ -23,13 +23,14 @@ import {
 import { CarListing } from './CarEcommerce';
 import { getCustomerRowIdByUserRowId } from '../utils/nocolyCustomer';
 import { getControlIdMap } from '../config/nocolyControlMap';
+import { getDropdownOptions } from '../config/dropdownOptions';
 
 interface ClientDashboardProps {
   user: User;
   language: 'en' | 'fr' | 'ar';
 }
 
-type OrderStatus = 'negotiation' | 'booking' | 'confirmation' | 'payment' | 'chassis' | 'control' | 'loaded' | 'in_transit' | 'arrived' | 'delivered';
+type OrderStatus = 'at_the_supplier' | 'chinese_port' | 'in_transit' | 'algerian_port' | 'custom_clearance' | 'arrived_to_algerian_port';
 
 export interface Order {
   id: string;
@@ -39,11 +40,11 @@ export interface Order {
   carYear: number;
   orderType: 'existing' | 'custom';
   price: number;
-  shippingCost: number;
+  ServicesGalore: number;
   totalPrice: number;
   status: OrderStatus;
   orderDate: string;
-  paymentStatus: 'pending' | 'paid' | 'refunded';
+  paymentStatus?: 'pending' | 'paid' | 'refunded';
   contractSigned: boolean;
   // 关联字段：assignedSalesman 和 assignedLogistics（关联 Employees 表）
   assignedSalesman?: string; // 员工姓名（用于显示）
@@ -62,6 +63,7 @@ export interface Order {
     contract?: string;
     billOfLading?: string;
     inspectionReport?: string;
+    identityDocuments?: string;
   };
 }
 
@@ -76,10 +78,15 @@ export interface SellListing {
   mileage: number;
   condition: string;
   description: string;
-  status: 'draft' | 'pending' | 'approved' | 'rejected' | 'sold';
+  status: 'pending' | 'At the Supplier' | 'Chinise port' | 'Intransit' | 'Algerian Port' | 'Costom clearance' | 'At the Client place';
   submittedDate?: string;
   feedback?: string;
   photos: string[];
+  carCategory?: string;
+  carColor?: string;
+  engine?: string;
+  fuelType?: string;
+  transmission?: string;
 }
 
 export interface SupportTicket {
@@ -113,14 +120,22 @@ const translations = {
     uploadContractDescription:
       'Select the contract file to upload. After upload, it will be saved to Nocoly Orders → ContractFile and marked as signed.',
     contractFile: 'Contract File *',
+    uploadIdentityDocumentsTitle: 'Upload Identity Documents',
+    uploadIdentityDocumentsDescription:
+      'Select the identity documents file to upload. After upload, it will be saved to Nocoly Orders → Identity Documents and will overwrite any existing file.',
+    identityDocumentsFile: 'Identity Documents File *',
     selected: 'Selected:',
     cancel: 'Cancel',
     uploading: 'Uploading...',
     uploadAndSign: 'Upload & Sign',
+    upload: 'Upload',
     pleaseSelectContractFile: 'Please select a contract file to upload.',
+    pleaseSelectIdentityDocumentsFile: 'Please select an identity documents file to upload.',
     contractUploadReadFailed: 'Failed to read file. Please try again.',
     contractUploadedSigned: 'Contract uploaded and signed successfully!',
     failedToUploadContract: 'Failed to upload contract',
+    identityDocumentsUploaded: 'Identity documents uploaded successfully!',
+    failedToUploadIdentityDocuments: 'Failed to upload identity documents',
     delete: 'Delete',
     deleting: 'Deleting...',
     confirmDeleteListing: 'Are you sure you want to delete this listing?',
@@ -154,14 +169,22 @@ const translations = {
     uploadContractDescription:
       'Sélectionnez le fichier de contrat à téléverser. Après téléversement, il sera enregistré dans Nocoly Orders → ContractFile et marqué comme signé.',
     contractFile: 'Fichier de contrat *',
+    uploadIdentityDocumentsTitle: 'Téléverser les documents d\'identité',
+    uploadIdentityDocumentsDescription:
+      'Sélectionnez le fichier des documents d\'identité à téléverser. Après téléversement, il sera enregistré dans Nocoly Orders → Identity Documents et remplacera tout fichier existant.',
+    identityDocumentsFile: 'Fichier des documents d\'identité *',
     selected: 'Sélectionné :',
     cancel: 'Annuler',
     uploading: 'Téléversement…',
     uploadAndSign: 'Téléverser et signer',
+    upload: 'Téléverser',
     pleaseSelectContractFile: 'Veuillez sélectionner un fichier de contrat à téléverser.',
+    pleaseSelectIdentityDocumentsFile: 'Veuillez sélectionner un fichier de documents d\'identité à téléverser.',
     contractUploadReadFailed: 'Impossible de lire le fichier. Veuillez réessayer.',
     contractUploadedSigned: 'Contrat téléversé et signé avec succès !',
     failedToUploadContract: 'Échec du téléversement du contrat',
+    identityDocumentsUploaded: 'Documents d\'identité téléversés avec succès !',
+    failedToUploadIdentityDocuments: 'Échec du téléversement des documents d\'identité',
     delete: 'Supprimer',
     deleting: 'Suppression…',
     confirmDeleteListing: 'Voulez-vous vraiment supprimer cette annonce ?',
@@ -195,14 +218,22 @@ const translations = {
     uploadContractDescription:
       'اختر ملف العقد لرفعه. بعد الرفع سيتم حفظه في Nocoly Orders → ContractFile وسيتم وضعه كـ تم التوقيع.',
     contractFile: 'ملف العقد *',
+    uploadIdentityDocumentsTitle: 'رفع مستندات الهوية',
+    uploadIdentityDocumentsDescription:
+      'اختر ملف مستندات الهوية لرفعه. بعد الرفع سيتم حفظه في Nocoly Orders → Identity Documents وسيحل محل أي ملف موجود.',
+    identityDocumentsFile: 'ملف مستندات الهوية *',
     selected: 'تم اختيار:',
     cancel: 'إلغاء',
     uploading: 'جارٍ الرفع...',
     uploadAndSign: 'رفع وتوقيع',
+    upload: 'رفع',
     pleaseSelectContractFile: 'يرجى اختيار ملف عقد لرفعه.',
+    pleaseSelectIdentityDocumentsFile: 'يرجى اختيار ملف مستندات الهوية لرفعه.',
     contractUploadReadFailed: 'فشل في قراءة الملف. يرجى المحاولة مرة أخرى.',
     contractUploadedSigned: 'تم رفع العقد وتوقيعه بنجاح!',
     failedToUploadContract: 'فشل رفع العقد',
+    identityDocumentsUploaded: 'تم رفع مستندات الهوية بنجاح!',
+    failedToUploadIdentityDocuments: 'فشل رفع مستندات الهوية',
     delete: 'حذف',
     deleting: 'جارٍ الحذف...',
     confirmDeleteListing: 'هل أنت متأكد أنك تريد حذف هذا الإعلان؟',
@@ -246,6 +277,10 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
   const [contractUploading, setContractUploading] = useState(false);
   const [contractFile, setContractFile] = useState<File | null>(null);
   const [contractOrderId, setContractOrderId] = useState<string | null>(null);
+  const [identityDocumentsDialogOpen, setIdentityDocumentsDialogOpen] = useState(false);
+  const [identityDocumentsUploading, setIdentityDocumentsUploading] = useState(false);
+  const [identityDocumentsFile, setIdentityDocumentsFile] = useState<File | null>(null);
+  const [identityDocumentsOrderId, setIdentityDocumentsOrderId] = useState<string | null>(null);
   const [sellPhotos, setSellPhotos] = useState<File[]>([]);
   const [deletingListingId, setDeletingListingId] = useState<string | null>(null);
   const t = translations[language];
@@ -527,6 +562,16 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
     };
     
     loadData();
+    
+    // 设置定时刷新：每30秒自动刷新一次数据
+    const intervalId = setInterval(() => {
+      loadData();
+    }, 30000); // 30秒
+    
+    // 清理定时器
+    return () => {
+      clearInterval(intervalId);
+    };
   }, [user.id, reloadKey]);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [sellDialogOpen, setSellDialogOpen] = useState(false);
@@ -535,10 +580,12 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
     originalOrderId: '',
     askingPrice: '',
     mileage: '',
-    condition: '',
     description: '',
     fuelType: '',
     transmission: '',
+    carCategory: '',
+    carColor: '',
+    engine: '',
   });
   const [supportTicket, setSupportTicket] = useState({
     orderId: '',
@@ -656,22 +703,103 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
         throw new Error(t.cannotBuildDownloadUrl);
       }
 
+      console.log('[Download] File data:', fileData);
+      console.log('[Download] File ID:', fileId);
+      console.log('[Download] File URL:', fileUrl);
       console.log('[Download] Download URL:', downloadUrl);
 
-      // 直接使用 a 标签下载，避免 CORS 问题
-      // 浏览器会处理下载，服务器会返回文件流
-      const link = document.createElement('a');
-      link.href = downloadUrl;
-      link.download = fileName || 'download';
-      link.target = '_blank'; // 在新窗口打开，浏览器会处理下载
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
+      // 对于直接的文件 URL（非 Nocoly API），如果存在 CORS 问题，直接使用 <a> 标签打开
+      // 对于 Nocoly API URL，尝试使用 fetch 下载
+      const isDirectFileUrl = downloadUrl.startsWith('http://') && !downloadUrl.includes('/api/v2/open/file/download');
+      
+      if (isDirectFileUrl) {
+        // 直接文件 URL，先尝试 HEAD 请求检查文件是否存在（可能因为 CORS 失败）
+        try {
+          const headResponse = await fetch(downloadUrl, {
+            method: 'HEAD',
+            mode: 'no-cors', // 使用 no-cors 模式避免 CORS 错误
+          });
+          
+          // no-cors 模式下无法读取响应状态，所以直接打开
+          // 如果文件不存在，浏览器会显示 404 页面
+        } catch (headError) {
+          // HEAD 请求失败（可能是 CORS），直接打开让浏览器处理
+          console.warn('[Download] HEAD request failed, opening directly:', headError);
+        }
+        
+        // 使用 <a> 标签在新标签页打开（如果文件不存在，浏览器会显示 404）
+        const link = document.createElement('a');
+        link.href = downloadUrl;
+        link.target = '_blank'; // 在新标签页打开
+        link.rel = 'noopener noreferrer';
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
 
-      // 清理
-      setTimeout(() => {
-        document.body.removeChild(link);
-      }, 100);
+        // 清理
+        setTimeout(() => {
+          document.body.removeChild(link);
+        }, 100);
+        
+        // 提示用户：如果文件不存在，新标签页会显示 404 错误
+        // 这里不显示 alert，因为文件可能确实存在，只是我们无法提前验证
+      } else {
+        // Nocoly API URL，使用 fetch 下载
+        try {
+          const response = await fetch(downloadUrl, {
+            method: 'GET',
+            credentials: 'include', // 包含认证信息
+          });
+
+          if (!response.ok) {
+            if (response.status === 404) {
+              throw new Error('File not found. The file may have been deleted or the link is invalid.');
+            }
+            const errorText = await response.text().catch(() => '');
+            if (errorText.includes('NoSuchKey') || errorText.includes('does not exist')) {
+              throw new Error('File not found. The file may have been deleted or the link is invalid.');
+            }
+            throw new Error(`Failed to download file: ${response.status} ${response.statusText}`);
+          }
+
+          const blob = await response.blob();
+          const blobUrl = window.URL.createObjectURL(blob);
+
+          // 创建下载链接并触发下载
+          const link = document.createElement('a');
+          link.href = blobUrl;
+          link.download = fileName || 'download';
+          link.style.display = 'none';
+          document.body.appendChild(link);
+          link.click();
+
+          // 清理：移除链接并释放 Blob URL
+          setTimeout(() => {
+            document.body.removeChild(link);
+            window.URL.revokeObjectURL(blobUrl);
+          }, 100);
+        } catch (fetchError: any) {
+          // 检查是否是文件不存在的错误
+          if (fetchError.message && (fetchError.message.includes('not found') || fetchError.message.includes('NoSuchKey'))) {
+            throw fetchError; // 重新抛出友好的错误信息
+          }
+          
+          // 如果 fetch 失败（可能是 CORS 问题），使用直接下载方式
+          console.warn('[Download] Fetch failed, using direct download:', fetchError);
+          const link = document.createElement('a');
+          link.href = downloadUrl;
+          link.target = '_blank'; // 在新标签页打开
+          link.rel = 'noopener noreferrer';
+          link.style.display = 'none';
+          document.body.appendChild(link);
+          link.click();
+
+          // 清理
+          setTimeout(() => {
+            document.body.removeChild(link);
+          }, 100);
+        }
+      }
     } catch (error: any) {
       console.error('Download file failed:', error);
       alert(`${t.downloadFileFailed}: ${error.message || 'Unknown error'}`);
@@ -680,32 +808,30 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
 
   const getStatusInfo = (status: OrderStatus) => {
     const statusMap: Record<OrderStatus, { label: string; color: string; icon: any }> = {
-      negotiation: { label: 'Negotiation', color: 'bg-gray-100 text-gray-800', icon: MessageSquare },
-      booking: { label: 'Booking', color: 'bg-blue-100 text-blue-800', icon: FileText },
-      confirmation: { label: 'Confirmation', color: 'bg-blue-100 text-blue-800', icon: CheckCircle },
-      payment: { label: 'Payment Pending', color: 'bg-yellow-100 text-yellow-800', icon: AlertCircle },
-      chassis: { label: 'Chassis Ready', color: 'bg-purple-100 text-purple-800', icon: Package },
-      control: { label: 'Quality Control', color: 'bg-purple-100 text-purple-800', icon: CheckCircle },
-      loaded: { label: 'Loaded', color: 'bg-indigo-100 text-indigo-800', icon: Package },
-      in_transit: { label: 'In Transit', color: 'bg-blue-100 text-blue-800', icon: Ship },
-      arrived: { label: 'Arrived', color: 'bg-green-100 text-green-800', icon: CheckCircle },
-      delivered: { label: 'Delivered', color: 'bg-green-100 text-green-800', icon: CheckCircle },
+      at_the_supplier: { label: 'At the Supplier', color: 'bg-gray-100 text-gray-800', icon: MessageSquare },
+      chinese_port: { label: 'Chinise port', color: 'bg-blue-100 text-blue-800', icon: FileText },
+      in_transit: { label: 'Intransit', color: 'bg-blue-100 text-blue-800', icon: Ship },
+      algerian_port: { label: 'Algerian Port', color: 'bg-indigo-100 text-indigo-800', icon: Package },
+      custom_clearance: { label: 'Costom clearance', color: 'bg-purple-100 text-purple-800', icon: CheckCircle },
+      arrived_to_algerian_port: { label: 'Arrived To Algerien Port', color: 'bg-green-100 text-green-800', icon: CheckCircle },
     };
-    return statusMap[status];
+    return statusMap[status] || statusMap.at_the_supplier;
   };
 
   const handlePayment = async (orderId: string) => {
     try {
+      // 客户提交支付后，状态保持为 pending，等待管理员确认
+      // 注意：订单创建时 paymentStatus 已经是 pending，这里只需要更新一个标记表示客户已提交支付
+      // 但实际上，客户点击 Pay Now 应该表示已支付，所以我们将状态设为 pending 等待确认
       await orderService.updateOrder(orderId, {
-        paymentStatus: 'paid',
-        status: 'chassis',
+        paymentStatus: 'pending',
       });
-    setOrders(orders.map(order =>
-      order.id === orderId
-        ? { ...order, paymentStatus: 'paid' as const, status: 'chassis' as const }
-        : order
-    ));
-    alert(t.paymentProcessedSuccess);
+      setOrders(orders.map(order =>
+        order.id === orderId
+          ? { ...order, paymentStatus: 'pending' as const }
+          : order
+      ));
+      alert('Payment submitted successfully! Please wait for admin confirmation.');
     } catch (error: any) {
       console.error('Payment error:', error);
       alert(error.message || t.paymentProcessingFailed);
@@ -756,6 +882,56 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
     }
   };
 
+  const handleUploadIdentityDocuments = async (orderId: string) => {
+    setIdentityDocumentsOrderId(orderId);
+    setIdentityDocumentsFile(null);
+    setIdentityDocumentsDialogOpen(true);
+  };
+
+  const handleUploadIdentityDocumentsFile = async () => {
+    if (!identityDocumentsOrderId) return;
+    if (!identityDocumentsFile) {
+      alert(t.pleaseSelectIdentityDocumentsFile);
+      return;
+    }
+    try {
+      setIdentityDocumentsUploading(true);
+      const toBase64 = (file: File) =>
+        new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        });
+
+      const dataUrl = await toBase64(identityDocumentsFile);
+      const baseFile = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      if (!baseFile) {
+        alert(t.contractUploadReadFailed);
+        return;
+      }
+
+      await orderService.uploadIdentityDocuments(identityDocumentsOrderId, identityDocumentsFile.name, baseFile);
+
+      // 重新加载订单数据以获取更新后的文件
+      if (customerRowId) {
+        const ordersRes = await orderService.getOrders({ customerId: customerRowId }, 1, 500);
+        if (ordersRes.data && Array.isArray(ordersRes.data)) {
+          const transformedOrders = ordersRes.data.map((item: any) => transformOrderFromNocoly(item));
+          setOrders(transformedOrders);
+        }
+      }
+
+      setIdentityDocumentsDialogOpen(false);
+      alert(t.identityDocumentsUploaded);
+    } catch (error: any) {
+      console.error('Upload identity documents error:', error);
+      alert(error.message || t.failedToUploadIdentityDocuments);
+    } finally {
+      setIdentityDocumentsUploading(false);
+    }
+  };
+
   const handleSubmitSellListing = async (e: React.FormEvent) => {
     e.preventDefault();
     
@@ -784,10 +960,12 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
       year: selectedOrder.carYear,
       askingPrice: parseInt(newSellListing.askingPrice),
       mileage: parseInt(newSellListing.mileage),
-      condition: newSellListing.condition,
       description: newSellListing.description,
         fuelType: newSellListing.fuelType,
         transmission: newSellListing.transmission,
+        carCategory: newSellListing.carCategory,
+        carColor: newSellListing.carColor,
+        engine: newSellListing.engine,
       });
 
       const toBase64 = (file: File) =>
@@ -808,7 +986,13 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
 
       const response = await sellListingService.createSellListingWithPhotos(listingData, photosPayload);
 
-      // 不依赖 response.data（有些 addRow 只返回 rowid，不返回完整字段），先做“乐观展示”
+      // 检查API响应是否成功
+      if (response.code !== 0 && response.code !== 200 && !response.success) {
+        const errorMsg = response.message || response.error_msg || '创建失败，请检查Nocoly配置';
+        throw new Error(errorMsg);
+      }
+
+      // 不依赖 response.data（有些 addRow 只返回 rowid，不返回完整字段），先做"乐观展示"
       const today = new Date().toISOString().split('T')[0];
       const createdId =
         (response.data as any)?.id || (response.data as any)?.rowid || (response.data as any)?._id || `tmp-${Date.now()}`;
@@ -822,7 +1006,7 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
       year: selectedOrder.carYear,
       askingPrice: parseInt(newSellListing.askingPrice),
       mileage: parseInt(newSellListing.mileage),
-      condition: newSellListing.condition,
+      condition: '', // condition 字段已移除，保留空字符串以兼容接口
       description: newSellListing.description,
       status: 'pending',
           submittedDate: today,
@@ -837,10 +1021,12 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
       originalOrderId: '',
       askingPrice: '',
       mileage: '',
-      condition: '',
       description: '',
       fuelType: '',
       transmission: '',
+      carCategory: '',
+      carColor: '',
+      engine: '',
     });
       setSellPhotos([]);
 
@@ -988,20 +1174,22 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
   };
 
   const getSellStatusBadge = (status: SellListing['status']) => {
-    const statusConfig = {
-      draft: { label: 'Draft', className: 'bg-gray-100 text-gray-800' },
+    const statusConfig: Record<SellListing['status'], { label: string; className: string }> = {
       pending: { label: 'Pending Review', className: 'bg-yellow-100 text-yellow-800' },
-      approved: { label: 'Active', className: 'bg-green-100 text-green-800' },
-      rejected: { label: 'Rejected', className: 'bg-red-100 text-red-800' },
-      sold: { label: 'Sold', className: 'bg-blue-100 text-blue-800' },
+      'At the Supplier': { label: 'At the Supplier', className: 'bg-green-100 text-green-800' },
+      'Chinise port': { label: 'Chinise port', className: 'bg-blue-100 text-blue-800' },
+      'Intransit': { label: 'Intransit', className: 'bg-blue-100 text-blue-800' },
+      'Algerian Port': { label: 'Algerian Port', className: 'bg-indigo-100 text-indigo-800' },
+      'Costom clearance': { label: 'Costom clearance', className: 'bg-purple-100 text-purple-800' },
+      'At the Client place': { label: 'At the Client place', className: 'bg-green-100 text-green-800' },
     };
-    const config = statusConfig[status];
+    const config = statusConfig[status] || { label: status, className: 'bg-gray-100 text-gray-800' };
     return <Badge className={config.className}>{config.label}</Badge>;
   };
 
   const canClientDeleteListing = (status: SellListing['status']) => {
-    // 最小安全策略：客户只可删除未审核通过的提交
-    return status === 'draft' || status === 'pending' || status === 'rejected';
+    // 最小安全策略：客户只可删除pending状态的提交
+    return status === 'pending';
   };
 
   const handleDeleteListing = async (listing: SellListing) => {
@@ -1117,8 +1305,8 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
                           </div>
                           <div>
                             <p className="text-gray-600">Payment:</p>
-                            <Badge className={order.paymentStatus === 'paid' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}>
-                              {order.paymentStatus}
+                            <Badge className={order.paymentStatus === 'paid' ? 'bg-green-100 text-green-800' : order.paymentStatus === 'pending' ? 'bg-yellow-100 text-yellow-800' : 'bg-gray-100 text-gray-800'}>
+                              {order.paymentStatus || 'Unpaid'}
                             </Badge>
                           </div>
                           <div>
@@ -1208,12 +1396,35 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
                                 Inspection Report
                               </Button>
                             )}
+                            {order.documents.identityDocuments && (
+                              <Button 
+                                variant="outline" 
+                                size="sm"
+                                onClick={() => {
+                                  if (order.documents.identityDocuments) {
+                                    handleDownloadFile(order.documents.identityDocuments, `IdentityDocuments-${order.ordNumber || order.id}.pdf`);
+                                  }
+                                }}
+                              >
+                                <Download className="w-4 h-4 mr-2" />
+                                Identity Documents
+                              </Button>
+                            )}
                           </div>
                         )}
                       </div>
 
                       <div className="flex flex-col gap-2 lg:w-48">
                         {order.paymentStatus === 'pending' && (
+                          <Button 
+                            disabled 
+                            className="!bg-yellow-500 !hover:bg-yellow-600 cursor-not-allowed !text-white"
+                          >
+                            <Clock className="w-4 h-4 mr-2" />
+                            Payment Pending
+                          </Button>
+                        )}
+                        {order.paymentStatus !== 'pending' && order.paymentStatus !== 'paid' && (
                           <Button onClick={() => handlePayment(order.id)} className="bg-green-600 hover:bg-green-700">
                             Pay Now
                           </Button>
@@ -1224,6 +1435,9 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
                             Sign Contract
                           </Button>
                         )}
+                        <Button onClick={() => handleUploadIdentityDocuments(order.id)} className="!bg-black !hover:bg-gray-800 !text-white">
+                          Upload Identity Documents
+                        </Button>
                         <Button variant="outline" onClick={() => setSelectedOrder(order)}>
                           View Details
                         </Button>
@@ -1271,8 +1485,8 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
                     </SelectTrigger>
                     <SelectContent>
                       {orders
-                        // 更合理的“可卖车订单”口径：至少已付款并已签合同（或已 delivered）
-                        .filter((o) => (o.paymentStatus === 'paid' && o.contractSigned) || o.status === 'delivered')
+                        // 更合理的"可卖车订单"口径：至少已付款并已签合同（或已到达）
+                        .filter((o) => (o.paymentStatus === 'paid' && o.contractSigned) || o.status === 'arrived_to_algerian_port')
                         .map((order) => (
                         <SelectItem key={order.id} value={order.id}>
                           {(order.ordNumber || order.id)} - {order.carBrand} {order.carModel} ({order.carYear})
@@ -1302,35 +1516,88 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label>Condition *</Label>
+                    <Label>Car Category *</Label>
                     <Select
-                      value={newSellListing.condition}
-                      onValueChange={(value) => setNewSellListing({ ...newSellListing, condition: value })}
+                      value={newSellListing.carCategory}
+                      onValueChange={(value) => setNewSellListing({ ...newSellListing, carCategory: value })}
+                      required
                     >
                       <SelectTrigger>
-                        <SelectValue placeholder="Select condition" />
+                        <SelectValue placeholder="Select car category" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="excellent">Excellent</SelectItem>
-                        <SelectItem value="good">Good</SelectItem>
-                        <SelectItem value="fair">Fair</SelectItem>
+                        {getDropdownOptions('carCategory').map((option) => (
+                          <SelectItem key={option} value={option}>
+                            {option}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Car Color *</Label>
+                    <Select
+                      value={newSellListing.carColor}
+                      onValueChange={(value) => setNewSellListing({ ...newSellListing, carColor: value })}
+                      required
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select car color" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {getDropdownOptions('carColor').map((option) => (
+                          <SelectItem key={option} value={option}>
+                            {option}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </div>
                   <div className="space-y-2">
                     <Label>Fuel Type *</Label>
-                    <Select
+                    <Input
+                      type="text"
                       value={newSellListing.fuelType}
-                      onValueChange={(value) => setNewSellListing({ ...newSellListing, fuelType: value })}
+                      onChange={(e) => setNewSellListing({ ...newSellListing, fuelType: e.target.value })}
+                      placeholder="e.g., Petrol, Diesel, Hybrid, Electric"
+                      required
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Transmission *</Label>
+                    <Select
+                      value={newSellListing.transmission}
+                      onValueChange={(value) => setNewSellListing({ ...newSellListing, transmission: value })}
+                      required
                     >
                       <SelectTrigger>
-                        <SelectValue placeholder="Select fuel type" />
+                        <SelectValue placeholder="Select transmission" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="petrol">Petrol</SelectItem>
-                        <SelectItem value="diesel">Diesel</SelectItem>
-                        <SelectItem value="hybrid">Hybrid</SelectItem>
-                        <SelectItem value="electric">Electric</SelectItem>
+                        {getDropdownOptions('transmission').map((option) => (
+                          <SelectItem key={option} value={option}>
+                            {option}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Engine *</Label>
+                    <Select
+                      value={newSellListing.engine}
+                      onValueChange={(value) => setNewSellListing({ ...newSellListing, engine: value })}
+                      required
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select engine" />
+                      </SelectTrigger>
+                      <SelectContent className="!max-h-[180px]">
+                        {getDropdownOptions('engine').map((option) => (
+                          <SelectItem key={option} value={option}>
+                            {option}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </div>
@@ -1432,11 +1699,6 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
                       )}
                     </div>
                     <div className="flex flex-col gap-2">
-                    {listing.status === 'rejected' && (
-                      <Button onClick={() => setSellDialogOpen(true)}>
-                        Edit & Resubmit
-                      </Button>
-                    )}
                       {canClientDeleteListing(listing.status) && (
                         <Button
                           variant="destructive"
@@ -1609,7 +1871,7 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
                 </div>
                 <div>
                   <p className="text-gray-600 text-sm">Shipping Cost</p>
-                  <p>{selectedOrder.shippingCost.toLocaleString()} DZD</p>
+                  <p>{selectedOrder.ServicesGalore.toLocaleString()} DZD</p>
                 </div>
                 <div>
                   <p className="text-gray-600 text-sm">Total Price</p>
@@ -1687,6 +1949,42 @@ export function ClientDashboard({ user, language }: ClientDashboardProps) {
               </Button>
               <Button onClick={handleUploadAndSignContract} disabled={contractUploading || !contractFile}>
                 {contractUploading ? t.uploading : t.uploadAndSign}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Upload Identity Documents Dialog */}
+      <Dialog open={identityDocumentsDialogOpen} onOpenChange={setIdentityDocumentsDialogOpen}>
+        <DialogContent className={`max-w-lg ${isRTL ? 'rtl' : 'ltr'}`}>
+          <DialogHeader>
+            <DialogTitle>{t.uploadIdentityDocumentsTitle}</DialogTitle>
+            <DialogDescription>
+              {t.uploadIdentityDocumentsDescription}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label>{t.identityDocumentsFile}</Label>
+              <Input
+                type="file"
+                accept=".pdf,image/*"
+                onChange={(e) => setIdentityDocumentsFile(e.target.files?.[0] || null)}
+              />
+              {identityDocumentsFile && (
+                <p className="text-sm text-gray-600">
+                  {t.selected} {identityDocumentsFile.name}
+                </p>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-3">
+              <Button variant="outline" onClick={() => setIdentityDocumentsDialogOpen(false)} disabled={identityDocumentsUploading}>
+                {t.cancel}
+              </Button>
+              <Button onClick={handleUploadIdentityDocumentsFile} disabled={identityDocumentsUploading || !identityDocumentsFile}>
+                {identityDocumentsUploading ? t.uploading : t.upload}
               </Button>
             </div>
           </div>

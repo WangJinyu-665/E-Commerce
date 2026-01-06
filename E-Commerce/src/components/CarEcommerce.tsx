@@ -9,11 +9,13 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Textarea } from './ui/textarea';
 import { Badge } from './ui/badge';
-import { Search, Car, DollarSign, Gauge, Fuel, FileText } from 'lucide-react';
-import { vehicleService, customRequestService, orderService, sellListingService } from '../services/nocoly.service';
-import { transformSellListingFromNocoly, transformVehicleFromNocoly } from '../utils/dataTransform';
+import { Search, Car, DollarSign, Gauge, Fuel, FileText, Phone, MessageCircle } from 'lucide-react';
+import { vehicleService, customRequestService, orderService, sellListingService, customerService, getWorksheetDataRaw } from '../services/nocoly.service';
+import { transformSellListingFromNocoly, transformVehicleFromNocoly, transformCustomRequestToNocoly } from '../utils/dataTransform';
 import { getCustomerProfileByUserRowId, getCustomerRowIdByUserRowId } from '../utils/nocolyCustomer';
 import { getControlIdMap } from '../config/nocolyControlMap';
+import { getDropdownOptions } from '../config/dropdownOptions';
+import { nocolyWorksheetIds } from '../config/nocoly.config';
 
 interface CarEcommerceProps {
   language: 'en' | 'fr' | 'ar';
@@ -37,6 +39,10 @@ export interface CarListing {
   description: string;
   seller?: string;
   stock: number;
+  carCategory?: string;
+  carColor?: string;
+  engine?: string;
+  sellListingId?: string; // 用于客户端车辆，存储原始 SellListing ID
 }
 
 const translations = {
@@ -81,6 +87,16 @@ const translations = {
     units: 'units',
     exampleShanghai: 'e.g., Shanghai',
     exampleAlgiers: 'e.g., Algiers',
+    preferredPortOfArrivalLabel: 'Preferred Port of Arrival',
+    paymentMethodsLabel: 'Payment Methods',
+    identityDocumentsLabel: 'Identity Documents',
+    selectPort: 'Select port',
+    selectPaymentMethod: 'Select payment method',
+    contactSeller: 'Contact Seller',
+    sellerContactInfo: 'Seller Contact Information',
+    phone: 'Phone',
+    whatsApp: 'WhatsApp',
+    close: 'Close',
   },
   fr: {
     title: 'Parcourir les Voitures - Export Chine vers Algérie',
@@ -123,6 +139,16 @@ const translations = {
     units: 'unités',
     exampleShanghai: 'ex. Shanghai',
     exampleAlgiers: 'ex. Alger',
+    preferredPortOfArrivalLabel: "Port d'arrivée préféré",
+    paymentMethodsLabel: 'Méthodes de paiement',
+    identityDocumentsLabel: 'Documents d\'identité',
+    selectPort: 'Sélectionner un port',
+    selectPaymentMethod: 'Sélectionner une méthode de paiement',
+    contactSeller: 'Contacter le vendeur',
+    sellerContactInfo: 'Informations de contact du vendeur',
+    phone: 'Téléphone',
+    whatsApp: 'WhatsApp',
+    close: 'Fermer',
   },
   ar: {
     title: 'تصفح السيارات - تصدير من الصين إلى الجزائر',
@@ -165,6 +191,16 @@ const translations = {
     units: 'وحدة',
     exampleShanghai: 'مثال: شنغهاي',
     exampleAlgiers: 'مثال: الجزائر',
+    preferredPortOfArrivalLabel: 'ميناء الوصول المفضل',
+    paymentMethodsLabel: 'طرق الدفع',
+    identityDocumentsLabel: 'وثائق الهوية',
+    selectPort: 'اختر الميناء',
+    selectPaymentMethod: 'اختر طريقة الدفع',
+    contactSeller: 'اتصل بالبائع',
+    sellerContactInfo: 'معلومات الاتصال بالبائع',
+    phone: 'الهاتف',
+    whatsApp: 'واتساب',
+    close: 'إغلاق',
   },
 };
 
@@ -183,12 +219,13 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
   const [orderOpen, setOrderOpen] = useState(false);
   const [orderCar, setOrderCar] = useState<CarListing | null>(null);
   const [orderForm, setOrderForm] = useState({
-    shippingCost: '',
-    departurePort: '',
-    arrivalPort: '',
-    paymentStatus: 'pending' as 'pending' | 'paid' | 'refunded',
-    contractSigned: false,
+    preferredPortOfArrival: '',
+    paymentMethods: '',
+    identityDocuments: null as File | null,
   });
+  const [contactSellerOpen, setContactSellerOpen] = useState(false);
+  const [sellerContactInfo, setSellerContactInfo] = useState<{ phone: string; whatsApp: string } | null>(null);
+  const [loadingContactInfo, setLoadingContactInfo] = useState(false);
 
   // 从 Nocoly OpenAPI 加载车辆数据
   useEffect(() => {
@@ -267,13 +304,18 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
         }
 
         if (sellListingsRes.data && Array.isArray(sellListingsRes.data)) {
-          // Client verified cars：SellListings.status=approved
-          const approvedRows = sellListingsRes.data.filter(
-            (r: any) => String(r?.status || '').toLowerCase() === 'approved'
-          );
-          const listingCars: CarListing[] = approvedRows
-            .map((r: any) => transformSellListingFromNocoly(r))
-            .map((sl: any) => {
+          // Client cars：只显示状态为 'At the Supplier' 的 selllistings
+          // 先转换数据，然后根据标准化后的状态进行过滤
+          const listingCars: CarListing[] = sellListingsRes.data
+            .map((r: any) => {
+              const sl = transformSellListingFromNocoly(r);
+              return { raw: r, transformed: sl };
+            })
+            .filter(({ transformed: sl }) => {
+              // 只保留状态为 'At the Supplier' 的列表
+              return sl.status === 'At the Supplier';
+            })
+            .map(({ transformed: sl }) => {
               const firstPhoto = Array.isArray(sl?.photos) ? sl.photos[0] : '';
               return {
                 id: `sl-${sl.id}`,
@@ -285,11 +327,15 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
                 source: 'client',
                 image: firstPhoto || '',
                 mileage: sl.mileage ? Number(sl.mileage) : undefined,
-                fuelType: '',
-                transmission: '',
+                fuelType: sl.fuelType || '',
+                transmission: sl.transmission || '',
                 description: sl.description || '',
                 seller: undefined,
                 stock: 0,
+                carCategory: sl.carCategory,
+                carColor: sl.carColor,
+                engine: sl.engine,
+                sellListingId: sl.id, // 保存原始 SellListing ID
               } as CarListing;
             });
           merged.push(...listingCars);
@@ -311,11 +357,12 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
     brand: '',
     model: '',
     year: '',
+    carCategory: '',
+    carColor: '',
     maxMileage: '',
-    budget: '',
     fuelType: '',
     transmission: '',
-    condition: '',
+    type: '',
     port: '',
     additionalRequirements: '',
   });
@@ -355,11 +402,12 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
         brand: customOrderForm.brand,
         model: customOrderForm.model,
         year: customOrderForm.year,
-        budget: Number(customOrderForm.budget) || 0,
+        carCategory: customOrderForm.carCategory,
+        carColor: customOrderForm.carColor,
         maxMileage: customOrderForm.maxMileage,
         fuelType: customOrderForm.fuelType,
         transmission: customOrderForm.transmission,
-        condition: customOrderForm.condition,
+        type: customOrderForm.type,
         port: customOrderForm.port,
         additionalRequirements: customOrderForm.additionalRequirements,
       };
@@ -372,17 +420,18 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
       brand: '',
       model: '',
       year: '',
+      carCategory: '',
+      carColor: '',
       maxMileage: '',
-      budget: '',
       fuelType: '',
       transmission: '',
-      condition: '',
+      type: '',
       port: '',
       additionalRequirements: '',
     });
     } catch (error: any) {
       console.error('提交定制请求失败:', error);
-      alert(error.message || '提交失败，请稍后重试');
+      alert(error.message || 'Failed to submit, please try again later');
     }
   };
 
@@ -393,17 +442,145 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
     }
     setOrderCar(car);
     setOrderForm({
-      shippingCost: '',
-      departurePort: '',
-      arrivalPort: '',
-      paymentStatus: 'pending',
-      contractSigned: false,
+      preferredPortOfArrival: '',
+      paymentMethods: '',
+      identityDocuments: null,
     });
     setOrderOpen(true);
   };
 
+  const handleContactSeller = async (car: CarListing) => {
+    if (!car.sellListingId) {
+      alert('Unable to get seller information');
+      return;
+    }
+
+    try {
+      setLoadingContactInfo(true);
+      setContactSellerOpen(true);
+      setSellerContactInfo(null);
+
+      // 获取原始 SellListing 数据（需要原始数据来解析 customerName 关联字段）
+      const rawRes = await getWorksheetDataRaw(nocolyWorksheetIds.sellListings, undefined, 1, 500);
+      
+      const rawRows = Array.isArray(rawRes.data) ? rawRes.data : 
+                     Array.isArray(rawRes.data?.rows) ? rawRes.data.rows :
+                     Array.isArray(rawRes.data?.data) ? rawRes.data.data : [];
+      
+      const rawSellListing = rawRows.find((sl: any) => {
+        const rowId = sl.rowid || sl.id || sl._id || (sl as any).rowId;
+        return rowId === car.sellListingId;
+      });
+
+      if (!rawSellListing) {
+        alert('SellListing not found');
+        setContactSellerOpen(false);
+        return;
+      }
+
+      // 从原始 SellListing 数据中解析 customerName（Customers.rowid）
+      const map = getControlIdMap('sellListings');
+      const customerNameControlId = map?.customerName;
+      
+      let customerNameRaw: any = null;
+      
+      // 尝试从 controls 数组中获取
+      if (Array.isArray(rawSellListing.controls)) {
+        const customerNameControl = rawSellListing.controls.find(
+          (c: any) => (c.controlId || c.fieldId) === customerNameControlId
+        );
+        if (customerNameControl) {
+          customerNameRaw = customerNameControl.value;
+        }
+      }
+      
+      // 如果没有从 controls 中找到，尝试直接从对象属性中获取（可能是 controlId 作为 key）
+      if (!customerNameRaw && customerNameControlId) {
+        customerNameRaw = rawSellListing[customerNameControlId];
+      }
+      
+      // 如果还是没有，尝试直接从 customerName 字段获取（可能是转换后的格式）
+      if (!customerNameRaw) {
+        customerNameRaw = rawSellListing.customerName;
+      }
+
+      const parseAssoc = (raw: any): string => {
+        if (raw == null) return '';
+        if (typeof raw === 'string') {
+          const s = raw.trim();
+          if (!s) return '';
+          if (s.startsWith('[') || s.startsWith('{')) {
+            try {
+              return parseAssoc(JSON.parse(s));
+            } catch {
+              return s;
+            }
+          }
+          // 可能是逗号分隔的多个 rowId，取第一个
+          if (s.includes(',')) {
+            return s.split(',')[0].trim();
+          }
+          return s;
+        }
+        if (Array.isArray(raw)) {
+          return parseAssoc(raw[0]);
+        }
+        if (typeof raw === 'object') {
+          return String((raw as any).rowid || (raw as any).rowId || (raw as any).id || (raw as any).sid || (raw as any).sourceValue || '').trim();
+        }
+        return String(raw);
+      };
+
+      const customerRowId = parseAssoc(customerNameRaw);
+      if (!customerRowId) {
+        alert('Customer information not found');
+        setContactSellerOpen(false);
+        return;
+      }
+
+      // 获取客户信息
+      // customerService.getCustomers 返回的数据已经通过 toPlainObjectByControls 转换，字段名已经是 phone, whatsApp 等
+      const customersRes = await customerService.getCustomers(undefined, 1, 500);
+      const customer = customersRes.data?.find((c: any) => {
+        const rowId = c.id || c.rowid || (c as any)._id;
+        return rowId === customerRowId;
+      });
+
+      if (customer) {
+        setSellerContactInfo({
+          phone: String(customer.phone || '').trim(),
+          whatsApp: String(customer.whatsApp || '').trim(),
+        });
+      } else {
+        alert('Customer not found');
+        setContactSellerOpen(false);
+      }
+    } catch (error: any) {
+      console.error('Failed to get seller contact info:', error);
+      alert('Failed to get seller contact information');
+      setContactSellerOpen(false);
+    } finally {
+      setLoadingContactInfo(false);
+    }
+  };
+
   const handleCreateOrder = async () => {
     if (!currentUser || !orderCar) return;
+    
+    // 验证必填字段
+    if (!orderForm.preferredPortOfArrival) {
+      alert('Please select a preferred port of arrival');
+      return;
+    }
+    if (!orderForm.paymentMethods) {
+      alert('Please select a payment method');
+      return;
+    }
+    if (!orderForm.identityDocuments) {
+      alert('Please upload identity documents');
+      return;
+    }
+    
     try {
       setOrderingCarId(orderCar.id);
 
@@ -417,15 +594,12 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
         return;
       }
 
-      const shippingCostNum = Number(orderForm.shippingCost || 0);
-      if (!Number.isFinite(shippingCostNum) || shippingCostNum < 0) {
-        alert(t.invalidShippingCost);
-        return;
-      }
-
       const today = new Date().toISOString().split('T')[0];
-      // Orders.CarYear 是“日期”控件：用 YYYY-01-01 存年
+      // Orders.CarYear 是"日期"控件：用 YYYY-01-01 存年
       const carYearValue = orderCar.year ? `${orderCar.year}-01-01` : '';
+
+      // 处理身份证明文件（已验证必填）
+      const identityDocumentsFileName = orderForm.identityDocuments.name;
 
       await orderService.createOrder({
         // customerId：关联 Customers 表记录（Customers.rowid）
@@ -438,15 +612,13 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
         carYear: carYearValue,
         orderType: 'existing',
         price: orderCar.price,
-        shippingCost: shippingCostNum,
-        totalPrice: orderCar.price + shippingCostNum,
-        status: 'negotiation',
+        ServicesGalore: 0, // ServicesGalore 已从表单移除，默认为 0
+        totalPrice: orderCar.price, // totalPrice 现在只是车辆价格
+        status: 'at_the_supplier',
         orderDate: today,
-        paymentStatus: orderForm.paymentStatus,
-        // Nocoly ContractSigned 为下拉文本（Yes/No）
-        contractSigned: orderForm.contractSigned ? 'Yes' : 'No',
-        departurePort: orderForm.departurePort || undefined,
-        arrivalPort: orderForm.arrivalPort || undefined,
+        preferredPortOfArrival: orderForm.preferredPortOfArrival,
+        paymentMethods: orderForm.paymentMethods,
+        identityDocuments: identityDocumentsFileName,
       });
 
       setOrderOpen(false);
@@ -496,7 +668,7 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
         <div className="space-y-2 mb-4">
           <div className="flex items-center gap-2 text-gray-600 text-sm">
             <DollarSign className="w-4 h-4" />
-            <span>{car.price.toLocaleString()} {t.currency}</span>
+            <span>{car.price.toLocaleString()} {car.source === 'company' ? 'USD' : 'DZD'}</span>
           </div>
           {car.mileage && (
             <div className="flex items-center gap-2 text-gray-600 text-sm">
@@ -518,9 +690,15 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
           <Button variant="outline" className="flex-1" onClick={() => setSelectedCar(car)}>
             {t.viewDetails}
           </Button>
-          <Button className="flex-1" onClick={() => openOrderDialog(car)} disabled={orderingCarId === car.id}>
-            {t.orderNow}
-          </Button>
+          {car.source === 'client' ? (
+            <Button className="flex-1" onClick={() => handleContactSeller(car)}>
+              {t.contactSeller}
+            </Button>
+          ) : (
+            <Button className="flex-1" onClick={() => openOrderDialog(car)} disabled={orderingCarId === car.id}>
+              {t.orderNow}
+            </Button>
+          )}
         </div>
       </CardContent>
     </Card>
@@ -615,14 +793,40 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label>Max Budget (DZD) *</Label>
-                  <Input
-                    type="number"
-                    value={customOrderForm.budget}
-                    onChange={(e) => setCustomOrderForm({ ...customOrderForm, budget: e.target.value })}
-                    placeholder="5000000"
-                    required
-                  />
+                  <Label>Car Category</Label>
+                  <Select
+                    value={customOrderForm.carCategory}
+                    onValueChange={(value) => setCustomOrderForm({ ...customOrderForm, carCategory: value })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select car category" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {getDropdownOptions('carCategory').map((option) => (
+                        <SelectItem key={option} value={option}>
+                          {option}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Car Color</Label>
+                  <Select
+                    value={customOrderForm.carColor}
+                    onValueChange={(value) => setCustomOrderForm({ ...customOrderForm, carColor: value })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select car color" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {getDropdownOptions('carColor').map((option) => (
+                        <SelectItem key={option} value={option}>
+                          {option}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div className="space-y-2">
                   <Label>Max Mileage (km)</Label>
@@ -635,20 +839,11 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
                 </div>
                 <div className="space-y-2">
                   <Label>Fuel Type</Label>
-                  <Select
+                  <Input
                     value={customOrderForm.fuelType}
-                    onValueChange={(value) => setCustomOrderForm({ ...customOrderForm, fuelType: value })}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select fuel type" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="petrol">Petrol</SelectItem>
-                      <SelectItem value="diesel">Diesel</SelectItem>
-                      <SelectItem value="hybrid">Hybrid</SelectItem>
-                      <SelectItem value="electric">Electric</SelectItem>
-                    </SelectContent>
-                  </Select>
+                    onChange={(e) => setCustomOrderForm({ ...customOrderForm, fuelType: e.target.value })}
+                    placeholder="e.g., Petrol, Diesel, Hybrid, Electric"
+                  />
                 </div>
                 <div className="space-y-2">
                   <Label>Transmission</Label>
@@ -660,40 +855,49 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
                       <SelectValue placeholder="Select transmission" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="manual">Manual</SelectItem>
-                      <SelectItem value="automatic">Automatic</SelectItem>
+                      {getDropdownOptions('transmission').map((option) => (
+                        <SelectItem key={option} value={option}>
+                          {option}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label>Condition *</Label>
+                  <Label>Type *</Label>
                   <Select
-                    value={customOrderForm.condition}
-                    onValueChange={(value) => setCustomOrderForm({ ...customOrderForm, condition: value })}
+                    value={customOrderForm.type}
+                    onValueChange={(value) => setCustomOrderForm({ ...customOrderForm, type: value })}
+                    required
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder="Select condition" />
+                      <SelectValue placeholder="Select type" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="new">Brand New</SelectItem>
-                      <SelectItem value="used">Used</SelectItem>
-                      <SelectItem value="any">Any</SelectItem>
+                      {getDropdownOptions('type').map((option) => (
+                        <SelectItem key={option} value={option}>
+                          {option}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-2 col-span-2">
+                <div className="space-y-2">
                   <Label>Preferred Port of Arrival *</Label>
                   <Select
                     value={customOrderForm.port}
                     onValueChange={(value) => setCustomOrderForm({ ...customOrderForm, port: value })}
+                    required
                   >
                     <SelectTrigger>
                       <SelectValue placeholder="Select port" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="algiers">Algiers Port</SelectItem>
-                      <SelectItem value="oran">Oran Port</SelectItem>
-                      <SelectItem value="annaba">Annaba Port</SelectItem>
+                      {getDropdownOptions('port').map((option) => (
+                        <SelectItem key={option} value={option}>
+                          {option}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
@@ -789,21 +993,31 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <p className="text-gray-600 text-sm">{t.price}</p>
-                  <p>{selectedCar.price.toLocaleString()} {t.currency}</p>
+                  <p>{selectedCar.price.toLocaleString()} {selectedCar.source === 'company' ? 'USD' : 'DZD'}</p>
                 </div>
-                {selectedCar.mileage && (
-                  <div>
-                    <p className="text-gray-600 text-sm">{t.mileage}</p>
-                    <p>{selectedCar.mileage.toLocaleString()} {t.km}</p>
-                  </div>
-                )}
+                <div>
+                  <p className="text-gray-600 text-sm">{t.mileage}</p>
+                  <p>{selectedCar.mileage ? `${selectedCar.mileage.toLocaleString()} ${t.km}` : '-'}</p>
+                </div>
+                <div>
+                  <p className="text-gray-600 text-sm">Car Category</p>
+                  <p>{selectedCar.carCategory || '-'}</p>
+                </div>
+                <div>
+                  <p className="text-gray-600 text-sm">Car Color</p>
+                  <p>{selectedCar.carColor || '-'}</p>
+                </div>
+                <div>
+                  <p className="text-gray-600 text-sm">Engine</p>
+                  <p>{selectedCar.engine || '-'}</p>
+                </div>
                 <div>
                   <p className="text-gray-600 text-sm">{t.fuelType}</p>
-                  <p>{selectedCar.fuelType}</p>
+                  <p>{selectedCar.fuelType || '-'}</p>
                 </div>
                 <div>
                   <p className="text-gray-600 text-sm">{t.transmission}</p>
-                  <p>{selectedCar.transmission}</p>
+                  <p>{selectedCar.transmission || '-'}</p>
                 </div>
                 {selectedCar.source === 'company' && (
                   <div>
@@ -816,22 +1030,68 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
               </div>
               <div>
                 <p className="text-gray-600 text-sm mb-2">{t.descriptionLabel}</p>
-                <p>{selectedCar.description}</p>
+                <p>{selectedCar.description || '-'}</p>
               </div>
-              {selectedCar.seller && (
-                <div>
-                  <p className="text-gray-600 text-sm">{t.sellerLabel}</p>
-                  <p>{selectedCar.seller}</p>
-                  <p className="text-sm text-blue-600 mt-1">✓ {t.verifiedBySeller}</p>
-                </div>
+              {selectedCar.source === 'client' ? (
+                <Button className="w-full" onClick={() => handleContactSeller(selectedCar)}>
+                  {t.contactSeller}
+                </Button>
+              ) : (
+                <Button className="w-full" onClick={() => openOrderDialog(selectedCar)}>
+                  {t.orderNow}
+                </Button>
               )}
-              <Button className="w-full" onClick={() => openOrderDialog(selectedCar)}>
-                {t.orderNow}
-              </Button>
             </div>
           </DialogContent>
         </Dialog>
       )}
+
+      {/* Contact Seller Dialog */}
+      <Dialog open={contactSellerOpen} onOpenChange={setContactSellerOpen}>
+        <DialogContent className={`max-w-md ${isRTL ? 'rtl' : 'ltr'}`}>
+          <DialogHeader>
+            <DialogTitle>{t.sellerContactInfo}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            {loadingContactInfo ? (
+              <div className="text-center py-8">
+                <p className="text-gray-600">Loading contact information...</p>
+              </div>
+            ) : sellerContactInfo ? (
+              <>
+                {sellerContactInfo.phone && (
+                  <div className="space-y-2">
+                    <Label className="flex items-center gap-2">
+                      <Phone className="w-4 h-4" />
+                      {t.phone}
+                    </Label>
+                    <p className="text-lg font-medium">{sellerContactInfo.phone}</p>
+                  </div>
+                )}
+                {sellerContactInfo.whatsApp && (
+                  <div className="space-y-2">
+                    <Label className="flex items-center gap-2">
+                      <MessageCircle className="w-4 h-4" />
+                      {t.whatsApp}
+                    </Label>
+                    <p className="text-lg font-medium">{sellerContactInfo.whatsApp}</p>
+                  </div>
+                )}
+                {!sellerContactInfo.phone && !sellerContactInfo.whatsApp && (
+                  <p className="text-gray-600 text-center py-4">No contact information available</p>
+                )}
+              </>
+            ) : (
+              <p className="text-gray-600 text-center py-4">Failed to load contact information</p>
+            )}
+          </div>
+          <div className="flex justify-end">
+            <Button variant="outline" onClick={() => setContactSellerOpen(false)}>
+              {t.close}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Order Dialog */}
       <Dialog open={orderOpen} onOpenChange={setOrderOpen}>
@@ -845,63 +1105,52 @@ export function CarEcommerce({ language, onLanguageChange, currentUser, onGoToDa
 
           <div className="space-y-4">
             <div className="space-y-2">
-              <Label>{t.shippingCostLabel}</Label>
+              <Label>{t.preferredPortOfArrivalLabel} *</Label>
+              <Select
+                value={orderForm.preferredPortOfArrival}
+                onValueChange={(v) => setOrderForm((s) => ({ ...s, preferredPortOfArrival: v }))}
+                required
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder={t.selectPort} />
+                </SelectTrigger>
+                <SelectContent>
+                  {getDropdownOptions('port').map((port) => (
+                    <SelectItem key={port} value={port}>
+                      {port}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>{t.paymentMethodsLabel} *</Label>
+              <Select
+                value={orderForm.paymentMethods}
+                onValueChange={(v) => setOrderForm((s) => ({ ...s, paymentMethods: v }))}
+                required
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder={t.selectPaymentMethod} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Bank Transfer">Bank Transfer</SelectItem>
+                  <SelectItem value="Cash">Cash</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>{t.identityDocumentsLabel} *</Label>
               <Input
-                type="number"
-                min={0}
-                value={orderForm.shippingCost}
-                onChange={(e) => setOrderForm((s) => ({ ...s, shippingCost: e.target.value }))}
-                placeholder="0"
+                type="file"
+                accept="image/*,.pdf"
+                onChange={(e) => setOrderForm((s) => ({ ...s, identityDocuments: e.target.files?.[0] || null }))}
               />
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>{t.departurePortLabel}</Label>
-                <Input
-                  value={orderForm.departurePort}
-                  onChange={(e) => setOrderForm((s) => ({ ...s, departurePort: e.target.value }))}
-                  placeholder={t.exampleShanghai}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>{t.arrivalPortLabel}</Label>
-                <Input
-                  value={orderForm.arrivalPort}
-                  onChange={(e) => setOrderForm((s) => ({ ...s, arrivalPort: e.target.value }))}
-                  placeholder={t.exampleAlgiers}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>{t.paymentStatusLabel}</Label>
-                <Select
-                  value={orderForm.paymentStatus}
-                  onValueChange={(v) => setOrderForm((s) => ({ ...s, paymentStatus: v as any }))}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder={t.selectStatus} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="pending">pending</SelectItem>
-                    <SelectItem value="paid">paid</SelectItem>
-                    <SelectItem value="refunded">refunded</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>{t.contractSignedLabel}</Label>
-                <div className="flex items-center gap-2 h-10">
-                  <input
-                    type="checkbox"
-                    checked={orderForm.contractSigned}
-                    onChange={(e) => setOrderForm((s) => ({ ...s, contractSigned: e.target.checked }))}
-                  />
-                  <span className="text-sm text-gray-600">{t.yes}</span>
-                </div>
-              </div>
+              {orderForm.identityDocuments && (
+                <p className="text-sm text-gray-600">Selected: {orderForm.identityDocuments.name}</p>
+              )}
             </div>
 
             <div className="flex gap-3 justify-end pt-2">

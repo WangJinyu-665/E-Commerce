@@ -29,7 +29,7 @@ export const controlIdByField: Partial<Record<WorksheetKey, Record<string, strin
     email: '694749bc702d57e115bdf206',
     password: '694749bc702d57e115bdf207',
     role: '694749bc702d57e115bdf209',
-    address: '694749bc702d57e115bdf20a',
+    whatsApp: '694749bc702d57e115bdf20a',
     passportNumber: '69474ffa702d57e115bdf21d',
     nationalId: '69474ffa702d57e115bdf21e',
     passportFile: '69474ffa702d57e115bdf21f',
@@ -42,99 +42,151 @@ export const controlIdByField: Partial<Record<WorksheetKey, Record<string, strin
     customerName: '69475383702d57e115bdf238',
     // OrdNumber 为自动编号，创建时通常无需传；读取时可做展示字段
     ordNumber: '694753e4702d57e115bdf242',
-    // CustomerID（关联记录）- 以你最新截图字段ID为准
+    // CustomerID（关联记录）
     customerId: '694bb36d702d57e115bdf3d7',
     carBrand: '69475499702d57e115bdf24e',
     carModel: '694754db702d57e115bdf254',
     orderType: '694754ff702d57e115bdf25b',
     price: '6947555e702d57e115bdf25f',
-    shippingCost: '6947555e702d57e115bdf260',
-    // TotalPrice（公式，只读）- 以你最新截图字段ID为准
+    ServicesGalore: '6947555e702d57e115bdf260',
+    // TotalPrice（公式，只读）
     totalPrice: '694c99c4702d57e115bdf3fe',
     status: '694755a7702d57e115bdf26a',
     orderDate: '69475661702d57e115bdf270',
     paymentStatus: '69475682702d57e115bdf274',
-    // 以下字段按你最新截图字段ID更新（否则 Portal 明细里会为空）
-    contractSigned: '6947570e702d57e115bdf278',
+    contractSigned: '69475700702d57e115bdf278',
     containerNumber: '6947570e702d57e115bdf279',
     vesselName: '6947570e702d57e115bdf27a',
     departurePort: '6947570e702d57e115bdf27b',
-    arrivalPort: '6947572c702d57e115bdf285',
+    // Preferred Port of Arrival（下拉）
+    preferredPortOfArrival: '695b22fc702d57e115bdf60a',
     departureDate: '6947572c702d57e115bdf286',
     arrivalDate: '69475748702d57e115bdf28c',
     currentLocation: '694757a2702d57e115bdf290',
+    // Identity documents（附件）
+    identityDocuments: '695b23cb702d57e115bdf615',
     invoiceFile: '694757a2702d57e115bdf291',
     contractFile: '694757a2702d57e115bdf292',
     billOfLadingFile: '694757a2702d57e115bdf293',
     inspectionReportFile: '694757a2702d57e115bdf294',
     assignedTeam: '694757d6702d57e115bdf2a0',
-    assignedSalesman: '694757d6702d57e115bdf2a1',
+    // AssignedSalesman（关联记录）
+    assignedSalesman: '694d0671702d57e115bdf505',
     assignedLogistics: '694757d6702d57e115bdf2a2',
-    // 截图显示 CarYear 为“日期”控件；我们先映射出来，后续按你口径决定传值格式
+    // Payment Methods（下拉）
+    paymentMethods: '695b237c702d57e115bdf610',
+    // CarYear（日期）
     carYear: '69475930702d57e115bdf2c0',
   },
   vehicles: {
+    // Car Category（下拉）
+    carCategory: '6953a0c6702d57e115bdf5d3',
     brand: '6947581c702d57e115bdf2ae',
     model: '69475902702d57e115bdf2b8',
     year: '69475902702d57e115bdf2b9',
+    // Car Color（下拉）
+    carColor: '6953a132702d57e115bdf5d9',
     price: '69475971702d57e115bdf2c6',
     stock: '69475994702d57e115bdf2cc',
     type: '694759b6702d57e115bdf2d0',
-    source: '694759d9702d57e115bdf2d4',
+    // source 字段已移除，Vehicles 表中的车辆都是公司库存
     fuelType: '69475a0d702d57e115bdf2d8',
-    transmission: '69475a1d702d57e115bdf2dc',
+    // Transmission（下拉）
+    transmission: '6953a1a5702d57e115bdf5e1',
+    // Engine（下拉）
+    engine: '69475ace702d57e115bdf2f0',
     mileage: '69475a40702d57e115bdf2e0',
     description: '69475a84702d57e115bdf2e5',
     image: '69475a84702d57e115bdf2e6',
-    seller: '69475aa5702d57e115bdf2ec',
-    verified: '69475aec702d57e115bdf2f0',
+    // seller 字段已移除
   },
   customers: {
     name: '69475b93702d57e115bdf2f5',
     customerId: '69475bca702d57e115bdf2ff',
     email: '69475bec702d57e115bdf307',
     phone: '69475c21702d57e115bdf30b',
-    passportNumber: '69475c6702d57e115bdf314',
-    nationalId: '69475c9b702d57e115bdf319',
     registeredDate: '69475cb7702d57e115bdf31f',
     totalOrders: '69475ccc702d57e115bdf323',
-    assignedTeam: '69475d0d702d57e115bdf328',
+    whatsApp: '695b305c702d57e115bdf63f',
   },
   customRequests: {
-    // 关联记录（截图字段名为 CustomerName）
+    // CustomerName - 关联记录
     customerName: '694ce19b702d57e115bdf47e',
+    // Car Category - 下拉
+    carCategory: '69535f89702d57e115bdf58f',
+    // Brand - 文本框
     brand: '69475dc5702d57e115bdf330',
+    // Model - 文本框
     model: '69475e39702d57e115bdf341',
+    // Year - 日期
     year: '69475e70702d57e115bdf345',
-    budget: '69475eb0702d57e115bdf349',
+    // Car Color - 下拉
+    carColor: '69536019702d57e115bdf593',
+    // MaxMileage - 数值
     maxMileage: '69475eb0702d57e115bdf34a',
+    // FuelType - 文本框
     fuelType: '69475ed0702d57e115bdf350',
-    transmission: '69475ee1702d57e115bdf354',
-    condition: '69475fb3702d57e115bdf358',
-    port: '69475fb3702d57e115bdf359',
+    // Transmission - 下拉
+    transmission: '69536112702d57e115bdf598',
+    // Type - 下拉
+    type: '695b1a79702d57e115bdf5fe',
+    // Preferred Port of Arrival - 下拉
+    port: '69536348702d57e115bdf59d',
+    // AdditionalRequirements - 文本框
     additionalRequirements: '69475dc5702d57e115bdf331',
+    // Status - 下拉
     status: '69475fb3702d57e115bdf35a',
+    // RequestDate - 日期
     requestDate: '69475fb3702d57e115bdf35b',
+    // QuotedPrice - 数值
     quotedPrice: '69475fb3702d57e115bdf35c',
+    // QuotedDate - 日期
     quotedDate: '69475fb3702d57e115bdf35d',
+    // PassportNumber - 文本框
+    passportNumber: '695363ef702d57e115bdf5ad',
+    // PassportFile - 附件
+    passportFile: '6953641f702d57e115bdf5b8',
+    // NationalID - 文本框
+    nationalId: '695363ef702d57e115bdf5ae',
+    // NationalIdFile - 附件
+    nationalIdFile: '6953643a702d57e115bdf5bc',
+    // Notes - 文本框
     notes: '69475fc5702d57e115bdf36d',
   },
   sellListings: {
-    // 关联记录（截图字段名为 CustomerName）
+    // CustomerName - 关联记录
     customerName: '69476076702d57e115bdf37c',
+    // OriginalOrderId - 关联记录
     originalOrderId: '6947611d702d57e115bdf382',
+    // Car Category - 下拉
+    carCategory: '695b2d6a702d57e115bdf621',
+    // CarBrand - 文本框
     carBrand: '69476040702d57e115bdf372',
+    // CarModel - 文本框
     carModel: '69476195702d57e115bdf38a',
+    // Year - 日期
     year: '69476195702d57e115bdf38b',
-    askingPrice: '69476195702d57e115bdf38c',
-    mileage: '69476195702d57e115bdf38d',
+    // Car Color - 下拉
+    carColor: '695b2e2c702d57e115bdf627',
+    // FuelType - 文本框
     fuelType: '69476200702d57e115bdf39b',
-    transmission: '69476221702d57e115bdf3a0',
-    condition: '694761df702d57e115bdf397',
+    // Price (DZD) - 数值
+    askingPrice: '69476195702d57e115bdf38c',
+    // Mileage - 数值
+    mileage: '69476195702d57e115bdf38d',
+    // Transmission - 下拉
+    transmission: '695b2ec3702d57e115bdf630',
+    // Engine - 下拉
+    engine: '695b2f9a702d57e115bdf636',
+    // Description - 文本框
     description: '69476040702d57e115bdf373',
+    // Status - 下拉
     status: '69476306702d57e115bdf3a4',
+    // SubmittedDate - 日期
     submittedDate: '69476306702d57e115bdf3a5',
+    // Feedback - 文本框
     feedback: '69476306702d57e115bdf3a6',
+    // Photos - 附件
     photos: '69476040702d57e115bdf374',
   },
   supportTickets: {

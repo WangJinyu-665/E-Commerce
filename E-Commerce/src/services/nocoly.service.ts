@@ -93,7 +93,8 @@ function buildControlsForWrite(worksheetKey: WorksheetKey, data: Record<string, 
 
   const controls: NocolyControl[] = [];
   for (const [field, value] of Object.entries(data || {})) {
-    if (value === undefined) continue;
+    // 跳过 undefined、null 和空字符串
+    if (value === undefined || value === null || value === '') continue;
     const controlId = map[field];
     if (!controlId) continue;
     controls.push({ controlId, value });
@@ -249,6 +250,9 @@ export const getWorksheetData = async <T = any>(
   });
 };
 
+// 导出 getWorksheetData 以便外部可以直接获取原始数据
+export const getWorksheetDataRaw = getWorksheetData;
+
 const getWorksheetDataWithKey = async <T = any>(
   worksheetKey: WorksheetKey,
   worksheetId: string,
@@ -317,6 +321,64 @@ export const deleteWorksheetRow = async <T = any>(worksheetId: string, rowId: st
   return request<T>('/worksheet/deleteRow', { worksheetId, rowId });
 };
 
+/**
+ * 获取工作表字段信息（包括下拉选项）
+ * 尝试多种可能的API端点
+ */
+export const getWorksheetControls = async (worksheetId: string): Promise<NocolyResponse<any>> => {
+  // 尝试 /worksheet/getControls
+  try {
+    return await request<any>('/worksheet/getControls', { worksheetId }, 'POST');
+  } catch (error) {
+    // 如果失败，尝试 /worksheet/get
+    try {
+      return await request<any>('/worksheet/get', { worksheetId }, 'POST');
+    } catch (e) {
+      // 如果还是失败，尝试 GET 方式
+      try {
+        return await request<any>('/worksheet/getControls', { worksheetId }, 'GET');
+      } catch (err) {
+        throw new Error('无法获取工作表字段信息，请检查API端点是否正确');
+      }
+    }
+  }
+};
+
+/**
+ * 从现有数据中提取下拉字段的唯一选项值
+ * 使用 getWorksheetDataWithKey 获取已转换的数据（字段名为key）
+ */
+export const extractDropdownOptions = async (
+  worksheetKey: WorksheetKey,
+  fieldName: string,
+  maxRows: number = 1000
+): Promise<string[]> => {
+  try {
+    // 使用 getWorksheetDataWithKey 获取已转换的数据（字段名已映射）
+    const response = await getWorksheetDataWithKey<any>(worksheetKey, nocolyWorksheetIds[worksheetKey] || '', {}, 1, maxRows);
+    const rows = Array.isArray(response.data) ? response.data : [];
+    
+    if (!rows || rows.length === 0) return [];
+
+    const options = new Set<string>();
+    for (const row of rows) {
+      // 数据已经通过 toPlainObjectByControls 转换，使用字段名访问
+      const value = row[fieldName];
+      if (value && typeof value === 'string' && value.trim()) {
+        options.add(value.trim());
+      } else if (typeof value === 'number' || typeof value === 'boolean') {
+        // 某些下拉字段可能返回数字或布尔值
+        options.add(String(value));
+      }
+    }
+
+    return Array.from(options).sort();
+  } catch (error) {
+    console.error(`提取下拉选项失败 (${worksheetKey}.${fieldName}):`, error);
+    return [];
+  }
+};
+
 export const userService = {
   getUsers: (filters?: Record<string, any>) => getWorksheetDataWithKey('users', nocolyWorksheetIds.users, filters),
   createUser: (userData: Record<string, any>) => addWorksheetRow(nocolyWorksheetIds.users, userData, 'users'),
@@ -338,6 +400,20 @@ export const orderService = {
       { controlId: getControlIdMap('orders')?.contractSigned, value: 'Yes' },
       {
         controlId: getControlIdMap('orders')?.contractFile,
+        editType: 0,
+        valueType: 2,
+        controlFiles: [{ baseFile, fileName }],
+      },
+    ].filter((c: any) => !!c.controlId);
+
+    return updateWorksheetRowWithControls(nocolyWorksheetIds.orders, orderId, controls);
+  },
+  // 上传身份证明文件到 Identity Documents
+  uploadIdentityDocuments: (orderId: string, fileName: string, baseFile: string) => {
+    // 注意：附件字段走原始 controls 结构（valueType=2: base64；editType=0: 覆盖）
+    const controls = [
+      {
+        controlId: getControlIdMap('orders')?.identityDocuments,
         editType: 0,
         valueType: 2,
         controlFiles: [{ baseFile, fileName }],

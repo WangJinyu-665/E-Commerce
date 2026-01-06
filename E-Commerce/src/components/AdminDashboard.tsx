@@ -11,7 +11,7 @@ import { Textarea } from './ui/textarea';
 import { Badge } from './ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { Alert, AlertDescription } from './ui/alert';
-import { Users, ShoppingCart, Car, DollarSign, FileText, CheckCircle, XCircle, Award, TrendingUp, Package, Ship, Upload } from 'lucide-react';
+import { Users, ShoppingCart, Car, DollarSign, FileText, CheckCircle, XCircle, Award, TrendingUp, Package, Ship, Upload, Pencil, Trash2 } from 'lucide-react';
 import { customerService, orderService, vehicleService, customRequestService, sellListingService, bonusService } from '../services/nocoly.service';
 import {
   transformCustomerFromNocoly,
@@ -31,18 +31,15 @@ interface AdminDashboardProps {
   language: 'en' | 'fr' | 'ar';
 }
 
-type OrderStatus = 'negotiation' | 'booking' | 'confirmation' | 'payment' | 'chassis' | 'control' | 'loaded' | 'in_transit' | 'arrived' | 'delivered';
+type OrderStatus = 'at_the_supplier' | 'chinese_port' | 'in_transit' | 'algerian_port' | 'custom_clearance' | 'arrived_to_algerian_port';
 
 export interface Customer {
   id: string;
   name: string;
   email: string;
   phone: string;
-  passportNumber: string;
-  nationalId: string;
   registeredDate: string;
   totalOrders: number;
-  assignedTeam?: string;
 }
 
 export interface AdminOrder {
@@ -54,11 +51,11 @@ export interface AdminOrder {
   carYear: number;
   orderType: 'existing' | 'custom';
   price: number;
-  shippingCost: number;
+  ServicesGalore: number;
   totalPrice: number;
   status: OrderStatus;
   orderDate: string;
-  paymentStatus: 'pending' | 'paid' | 'refunded';
+  paymentStatus?: 'pending' | 'paid' | 'refunded';
   assignedTeam?: string;
   // 关联字段：assignedSalesman 和 assignedLogistics（关联 Employees 表）
   assignedSalesman?: string; // 员工姓名（用于显示）
@@ -68,10 +65,9 @@ export interface AdminOrder {
   tracking?: {
     containerNumber?: string;
     vesselName?: string;
-    departurePort?: string;
-    arrivalPort?: string;
     departureDate?: string;
     arrivalDate?: string;
+    currentLocation?: string;
   };
 }
 
@@ -111,7 +107,7 @@ export interface SellSubmission {
   askingPrice: number;
   mileage: number;
   condition: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'At the Supplier' | 'Chinise port' | 'Intransit' | 'Algerian Port' | 'Costom clearance' | 'At the Client place';
   submittedDate: string;
 }
 
@@ -217,7 +213,7 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
           orderService.getOrders(),
           vehicleService.getVehicles(),
           customRequestService.getCustomRequests(),
-          sellListingService.getSellListings({ status: 'pending' }),
+          sellListingService.getSellListings(),
           bonusService.getBonuses(),
         ]);
         
@@ -276,7 +272,49 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
         }
 
         if (submissionsRes.data && Array.isArray(submissionsRes.data)) {
-          const transformedSubmissions = submissionsRes.data.map((item: any) => transformSellListingFromNocoly(item));
+          const transformedSubmissions = submissionsRes.data.map((item: any) => {
+            const listing = transformSellListingFromNocoly(item);
+            // 将 SellListing 转换为 SellSubmission
+            const parseAssoc = (raw: any): { id: string; name?: string } => {
+              if (raw == null) return { id: '' };
+              if (typeof raw === 'string') {
+                const s = raw.trim();
+                if (!s) return { id: '' };
+                if (s.startsWith('[') || s.startsWith('{')) {
+                  try {
+                    return parseAssoc(JSON.parse(s));
+                  } catch {
+                    return { id: s };
+                  }
+                }
+                return { id: s };
+              }
+              if (Array.isArray(raw)) {
+                return parseAssoc(raw[0]);
+              }
+              if (typeof raw === 'object') {
+                const id = String((raw as any).rowid || (raw as any).rowId || (raw as any).id || (raw as any).sid || (raw as any).sourceValue || '').trim();
+                const name = String((raw as any).name || (raw as any).displayName || (raw as any).text || '').trim() || undefined;
+                return { id, name };
+              }
+              return { id: String(raw) };
+            };
+            const customerAssoc = parseAssoc(item.customerName);
+            return {
+              id: listing.id,
+              customerId: customerAssoc.id || '',
+              customerName: customerAssoc.name || customerAssoc.id || '',
+              originalOrderId: listing.originalOrderId,
+              carBrand: listing.carBrand,
+              carModel: listing.carModel,
+              year: listing.year,
+              askingPrice: listing.askingPrice,
+              mileage: listing.mileage,
+              condition: listing.condition,
+              status: listing.status,
+              submittedDate: listing.submittedDate || '',
+            } as SellSubmission;
+          });
           setSellSubmissions(transformedSubmissions);
         } else {
           setSellSubmissions([]);
@@ -300,17 +338,17 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
             : [];
           
           console.log('[Bonuses] Checking orders for bonus generation...');
-          console.log('[Bonuses] Orders with loaded/in_transit status:', transformedOrders.filter(o => o.status === 'loaded' || o.status === 'in_transit'));
+          console.log('[Bonuses] Orders with arrived_to_algerian_port status:', transformedOrders.filter(o => o.status === 'arrived_to_algerian_port'));
           
-          // 找出需要生成奖金的订单（状态是 loaded 或 in_transit，且有关联员工）
+          // 找出需要生成奖金的订单（状态是 arrived_to_algerian_port，且有关联员工）
           const ordersNeedingBonuses = transformedOrders.filter(order => {
-            const shouldHaveBonus = (order.status === 'loaded' || order.status === 'in_transit') &&
+            const shouldHaveBonus = order.status === 'arrived_to_algerian_port' &&
               (order.assignedSalesmanId || order.assignedSalesman || order.assignedLogisticsId || order.assignedLogistics);
             
             if (!shouldHaveBonus) return false;
             
             // 调试：打印订单的员工关联信息
-            if (order.status === 'loaded' || order.status === 'in_transit') {
+            if (order.status === 'arrived_to_algerian_port') {
               console.log(`[Bonuses] Order ${order.id} (${order.status}):`, {
                 assignedSalesmanId: order.assignedSalesmanId,
                 assignedSalesman: order.assignedSalesman,
@@ -434,22 +472,32 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
     };
     
     loadData();
-  }, []);
+    
+    // 设置定时刷新：每30秒自动刷新一次数据
+    const intervalId = setInterval(() => {
+      loadData();
+    }, 30000); // 30秒
+    
+    // 清理定时器
+    return () => {
+      clearInterval(intervalId);
+    };
+  }, [user.id]);
   
   const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
   const [quoteDialogOpen, setQuoteDialogOpen] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState<CustomRequest | null>(null);
-  const [quotationData, setQuotationData] = useState({ price: '', shippingCost: '', notes: '' });
+  const [quotationData, setQuotationData] = useState({ price: '', servicesGalore: '', notes: '' });
   const [trackingDialogOpen, setTrackingDialogOpen] = useState(false);
   const [trackingData, setTrackingData] = useState({
     containerNumber: '',
     vesselName: '',
-    departurePort: '',
-    arrivalPort: '',
     departureDate: '',
     arrivalDate: '',
+    currentLocation: '',
   });
   const [vehicleDialogOpen, setVehicleDialogOpen] = useState(false);
+  const [editingVehicleId, setEditingVehicleId] = useState<string | null>(null);
   const [vehicleFormData, setVehicleFormData] = useState({
     brand: '',
     model: '',
@@ -475,10 +523,21 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
 
     const oldStatus = order.status;
 
+    // 将前端状态值转换为 Nocoly 格式
+    const statusMapToNocoly: Record<OrderStatus, string> = {
+      'at_the_supplier': 'At the Supplier',
+      'chinese_port': 'Chinise port',
+      'in_transit': 'Intransit',
+      'algerian_port': 'Algerian Port',
+      'custom_clearance': 'Costom clearance',
+      'arrived_to_algerian_port': 'Arrived To Algerien Port',
+    };
+    const nocolyStatus = statusMapToNocoly[newStatus] || newStatus;
+
     try {
       // 先同步到 Nocoly（只更新状态字段）
       await orderService.updateOrder(orderId, {
-        status: newStatus,
+        status: nocolyStatus,
       });
       
       // 更新成功后再更新前端状态
@@ -487,18 +546,26 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
       console.log(`订单状态已同步到Nocoly: ${orderId} - ${oldStatus} -> ${newStatus}`);
     } catch (error: any) {
       console.error('更新订单状态失败:', error);
-      alert(`更新订单状态失败: ${error.message || 'Unknown error'}`);
+      alert(`Failed to update order status: ${error.message || 'Unknown error'}`);
       // 如果更新失败，不更新前端状态，保持原状态
       return;
     }
     
-    // Auto-generate bonus when order reaches shipped status
-    if ((newStatus === 'loaded' || newStatus === 'in_transit') && oldStatus !== newStatus) {
+    // Auto-generate bonus when order reaches "Arrived To Algerian Port" status
+    if (newStatus === 'arrived_to_algerian_port' && oldStatus !== newStatus) {
       try {
+        // 检查是否已经为该订单生成过奖金（防止重复生成）
+        const existingBonuses = bonuses.filter(b => b.orderId === order.id);
+        if (existingBonuses.length > 0) {
+          console.log(`[Bonuses] Order ${order.id} already has ${existingBonuses.length} bonus(es), skipping generation.`);
+          return;
+        }
+        
         const newBonuses: BonusEntry[] = [];
         
-        // 生成销售奖金（如果有关联的销售员工）
-        if (order.assignedSalesmanId || order.assignedSalesman) {
+        // 生成销售奖金（如果有关联的销售员工，且该订单还没有销售奖金）
+        if ((order.assignedSalesmanId || order.assignedSalesman) && 
+            !bonuses.some(b => b.orderId === order.id && b.department === 'Sales')) {
           const salesBonusData = transformBonusToNocoly({
             orderId: order.id,
             employeeId: order.assignedSalesmanId || '', // 如果没有 ID，需要先查找员工表
@@ -510,23 +577,24 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
           });
           
           // 如果有关联的员工 ID，直接创建奖金
-                  // 即使没有 employeeId，也尝试创建（Nocoly 可能会自动处理）
-                  try {
-                    const bonusRes = await bonusService.createBonus(salesBonusData);
-                    if (bonusRes.data) {
-                      const transformedBonus = transformBonusFromNocoly(bonusRes.data);
-                      newBonuses.push(transformedBonus);
-                      console.log('[Bonuses] Created sales bonus:', transformedBonus);
-                    } else {
-                      console.warn('[Bonuses] Failed to create sales bonus, response:', bonusRes);
-                    }
-                  } catch (err: any) {
-                    console.error('[Bonuses] Error creating sales bonus:', err);
-                  }
-                }
+          // 即使没有 employeeId，也尝试创建（Nocoly 可能会自动处理）
+          try {
+            const bonusRes = await bonusService.createBonus(salesBonusData);
+            if (bonusRes.data) {
+              const transformedBonus = transformBonusFromNocoly(bonusRes.data);
+              newBonuses.push(transformedBonus);
+              console.log('[Bonuses] Created sales bonus:', transformedBonus);
+            } else {
+              console.warn('[Bonuses] Failed to create sales bonus, response:', bonusRes);
+            }
+          } catch (err: any) {
+            console.error('[Bonuses] Error creating sales bonus:', err);
+          }
+        }
         
-        // 生成物流奖金（如果有关联的物流员工）
-        if (order.assignedLogisticsId || order.assignedLogistics) {
+        // 生成物流奖金（如果有关联的物流员工，且该订单还没有物流奖金）
+        if ((order.assignedLogisticsId || order.assignedLogistics) && 
+            !bonuses.some(b => b.orderId === order.id && b.department === 'Logistics')) {
           const logisticsBonusData = transformBonusToNocoly({
             orderId: order.id,
             employeeId: order.assignedLogisticsId || '',
@@ -537,18 +605,17 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
             month: new Date().toISOString().slice(0, 7),
           });
           
-          if (order.assignedLogisticsId) {
+          try {
             const bonusRes = await bonusService.createBonus(logisticsBonusData);
             if (bonusRes.data) {
               const transformedBonus = transformBonusFromNocoly(bonusRes.data);
               newBonuses.push(transformedBonus);
+              console.log('[Bonuses] Created logistics bonus:', transformedBonus);
+            } else {
+              console.warn('[Bonuses] Failed to create logistics bonus, response:', bonusRes);
             }
-          } else {
-            const bonusRes = await bonusService.createBonus(logisticsBonusData);
-            if (bonusRes.data) {
-              const transformedBonus = transformBonusFromNocoly(bonusRes.data);
-              newBonuses.push(transformedBonus);
-            }
+          } catch (err: any) {
+            console.error('[Bonuses] Error creating logistics bonus:', err);
           }
         }
         
@@ -572,8 +639,8 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
     
     try {
       const price = parseInt(quotationData.price) || 0;
-      const shippingCost = parseInt(quotationData.shippingCost) || 0;
-      const totalPrice = price + shippingCost;
+      const servicesGalore = parseInt(quotationData.servicesGalore) || 0;
+      const totalPrice = price + servicesGalore;
       const quotedDate = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
       const today = new Date().toISOString().split('T')[0];
       
@@ -596,11 +663,10 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
         carYear: carYearValue,
         orderType: 'custom' as const, // 定制订单
         price: price,
-        shippingCost: shippingCost,
+        ServicesGalore: servicesGalore,
         totalPrice: totalPrice,
-        status: 'negotiation' as const,
+        status: 'at_the_supplier' as const,
         orderDate: today,
-        paymentStatus: 'pending' as const,
         contractSigned: 'No',
       };
       
@@ -622,26 +688,28 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
       ));
       
       setQuoteDialogOpen(false);
-      setQuotationData({ price: '', shippingCost: '', notes: '' });
-      alert(`报价已生成并转化为订单！总价: ${totalPrice.toLocaleString()} DZD`);
+      setQuotationData({ price: '', servicesGalore: '', notes: '' });
+      alert(`Quotation generated and converted to order! Total price: ${totalPrice.toLocaleString()} DZD`);
     } catch (error: any) {
       console.error('生成报价并创建订单失败:', error);
-      alert(`生成报价并创建订单失败: ${error.message || 'Unknown error'}`);
+      alert(`Failed to generate quotation and create order: ${error.message || 'Unknown error'}`);
     }
   };
 
   const handleSellSubmissionReview = async (submissionId: string, action: 'approved' | 'rejected', feedback?: string) => {
     try {
       // 更新 Nocoly SellListings 表的状态
+      // 审批时将状态设置为 'At the Supplier'，拒绝时保持 'pending' 或设置为其他状态
+      const newStatus = action === 'approved' ? 'At the Supplier' : 'pending';
       await sellListingService.updateSellListing(submissionId, {
-        status: action,
+        status: newStatus,
         // 如果有反馈信息，可以存储到备注字段（如果有对应字段）
         // notes: feedback || '',
       });
       
       // 更新前端状态
       setSellSubmissions(sellSubmissions.map(submission =>
-        submission.id === submissionId ? { ...submission, status: action } : submission
+        submission.id === submissionId ? { ...submission, status: newStatus } : submission
       ));
       
       if (action === 'approved') {
@@ -681,18 +749,65 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
     }
   };
 
-  const handleUpdateTracking = (e: React.FormEvent) => {
+  const handleConfirmPayment = async (orderId: string) => {
+    try {
+      const order = orders.find(o => o.id === orderId);
+      if (!order) {
+        alert('Order not found');
+        return;
+      }
+
+      if (order.paymentStatus !== 'pending') {
+        alert('This order payment status is not pending');
+        return;
+      }
+
+      // 确认支付：将 paymentStatus 从 pending 改为 paid
+      await orderService.updateOrder(orderId, {
+        paymentStatus: 'paid',
+        status: 'at_the_supplier', // 支付确认后，订单状态设为 at_the_supplier
+      });
+
+      // 更新前端状态
+      setOrders(orders.map(o =>
+        o.id === orderId
+          ? { ...o, paymentStatus: 'paid' as const, status: 'at_the_supplier' as const }
+          : o
+      ));
+
+      alert(`Payment confirmed for order ${orderId}. Order status updated to "At the Supplier".`);
+    } catch (error: any) {
+      console.error('Confirm payment error:', error);
+      alert(`Failed to confirm payment: ${error.message || 'Unknown error'}`);
+    }
+  };
+
+  const handleUpdateTracking = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedOrder) return;
     
-    setOrders(orders.map(order =>
-      order.id === selectedOrder.id
-        ? { ...order, tracking: trackingData, status: 'in_transit' }
-        : order
-    ));
-    
-    setTrackingDialogOpen(false);
-    alert('Tracking information updated and synced to customer dashboard!');
+    try {
+      // buildControlsForWrite 期望平面对象，所以需要展开 trackingData
+      await orderService.updateOrder(selectedOrder.id, {
+        containerNumber: trackingData.containerNumber,
+        vesselName: trackingData.vesselName,
+        departureDate: trackingData.departureDate,
+        arrivalDate: trackingData.arrivalDate,
+        currentLocation: trackingData.currentLocation,
+      });
+      
+      setOrders(orders.map(order =>
+        order.id === selectedOrder.id
+          ? { ...order, tracking: trackingData }
+          : order
+      ));
+      
+      setTrackingDialogOpen(false);
+      alert('Tracking information updated and synced to customer dashboard!');
+    } catch (error: any) {
+      console.error('更新跟踪信息失败:', error);
+      alert(`Failed to update tracking information: ${error.message || 'Unknown error'}`);
+    }
   };
 
   const handleCreateVehicle = async (e: React.FormEvent) => {
@@ -708,47 +823,93 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
         type: vehicleFormData.type,
         fuelType: vehicleFormData.fuelType,
         transmission: vehicleFormData.transmission,
-        source: 'company',
       });
 
-      const response = await vehicleService.createVehicle(vehicleData);
-      
-      if (response.data) {
-        const newVehicle = transformVehicleFromNocoly(response.data);
-        setVehicles([...vehicles, newVehicle]);
+      if (editingVehicleId) {
+        // 编辑模式
+        await vehicleService.updateVehicle(editingVehicleId, vehicleData);
+        const updatedVehicle = vehicles.find(v => v.id === editingVehicleId);
+        if (updatedVehicle) {
+          const transformedVehicle = transformVehicleFromNocoly({ ...updatedVehicle, ...vehicleData });
+          setVehicles(vehicles.map(v => v.id === editingVehicleId ? transformedVehicle : v));
+        }
+        // 重新加载数据以确保同步
+        const vehiclesRes = await vehicleService.getVehicles(undefined, 1, 500);
+        if (vehiclesRes.data && Array.isArray(vehiclesRes.data)) {
+          const transformedVehicles = vehiclesRes.data.map((item: any) => transformVehicleFromNocoly(item));
+          setVehicles(transformedVehicles);
+        }
         setVehicleDialogOpen(false);
-        setVehicleFormData({
-          brand: '',
-          model: '',
-          year: '',
-          price: '',
-          stock: '',
-          type: 'new',
-          fuelType: '',
-          transmission: '',
-        });
-        alert('车辆创建成功！');
+        setEditingVehicleId(null);
+        alert('Vehicle updated successfully!');
       } else {
-        alert('创建车辆失败，请重试');
+        // 创建模式
+        const response = await vehicleService.createVehicle(vehicleData);
+        
+        if (response.data) {
+          const newVehicle = transformVehicleFromNocoly(response.data);
+          setVehicles([...vehicles, newVehicle]);
+          setVehicleDialogOpen(false);
+          alert('Vehicle created successfully!');
+        } else {
+          alert('Failed to create vehicle, please try again');
+        }
       }
+      
+      setVehicleFormData({
+        brand: '',
+        model: '',
+        year: '',
+        price: '',
+        stock: '',
+        type: 'new',
+        fuelType: '',
+        transmission: '',
+      });
     } catch (error: any) {
-      console.error('创建车辆失败:', error);
-      alert(`创建车辆失败: ${error.message || 'Unknown error'}`);
+      console.error('操作车辆失败:', error);
+      alert(`Failed to ${editingVehicleId ? 'update' : 'create'} vehicle: ${error.message || 'Unknown error'}`);
+    }
+  };
+
+  const handleEditVehicle = (vehicle: Vehicle) => {
+    setEditingVehicleId(vehicle.id);
+    setVehicleFormData({
+      brand: vehicle.brand,
+      model: vehicle.model,
+      year: vehicle.year.toString(),
+      price: vehicle.price.toString(),
+      stock: vehicle.stock.toString(),
+      type: vehicle.type,
+      fuelType: vehicle.fuelType || '',
+      transmission: vehicle.transmission || '',
+    });
+    setVehicleDialogOpen(true);
+  };
+
+  const handleDeleteVehicle = async (vehicleId: string) => {
+    if (!window.confirm('Are you sure you want to delete this vehicle?')) {
+      return;
+    }
+    
+    try {
+      await vehicleService.deleteVehicle(vehicleId);
+      setVehicles(vehicles.filter(v => v.id !== vehicleId));
+      alert('Vehicle deleted successfully!');
+    } catch (error: any) {
+      console.error('删除车辆失败:', error);
+      alert(`Failed to delete vehicle: ${error.message || 'Unknown error'}`);
     }
   };
 
   const getStatusBadge = (status: string) => {
     const statusConfig: Record<string, { label: string; className: string }> = {
-      negotiation: { label: 'Negotiation', className: 'bg-gray-100 text-gray-800' },
-      booking: { label: 'Booking', className: 'bg-blue-100 text-blue-800' },
-      confirmation: { label: 'Confirmation', className: 'bg-blue-100 text-blue-800' },
-      payment: { label: 'Payment', className: 'bg-yellow-100 text-yellow-800' },
-      chassis: { label: 'Chassis', className: 'bg-purple-100 text-purple-800' },
-      control: { label: 'Control', className: 'bg-purple-100 text-purple-800' },
-      loaded: { label: 'Loaded', className: 'bg-indigo-100 text-indigo-800' },
-      in_transit: { label: 'In Transit', className: 'bg-blue-100 text-blue-800' },
-      arrived: { label: 'Arrived', className: 'bg-green-100 text-green-800' },
-      delivered: { label: 'Delivered', className: 'bg-green-100 text-green-800' },
+      at_the_supplier: { label: 'At the Supplier', className: 'bg-gray-100 text-gray-800' },
+      chinese_port: { label: 'Chinise port', className: 'bg-blue-100 text-blue-800' },
+      in_transit: { label: 'Intransit', className: 'bg-blue-100 text-blue-800' },
+      algerian_port: { label: 'Algerian Port', className: 'bg-indigo-100 text-indigo-800' },
+      custom_clearance: { label: 'Costom clearance', className: 'bg-purple-100 text-purple-800' },
+      arrived_to_algerian_port: { label: 'Arrived To Algerien Port', className: 'bg-green-100 text-green-800' },
       pending: { label: 'Pending', className: 'bg-yellow-100 text-yellow-800' },
       quoted: { label: 'Quoted', className: 'bg-blue-100 text-blue-800' },
       accepted: { label: 'Accepted', className: 'bg-green-100 text-green-800' },
@@ -785,7 +946,7 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-gray-600 text-sm">Active Orders</p>
-                <p className="text-blue-600">{orders.filter(o => o.status !== 'delivered').length}</p>
+                <p className="text-blue-600">{orders.filter(o => o.status !== 'arrived_to_algerian_port').length}</p>
               </div>
               <ShoppingCart className="w-8 h-8 text-blue-600" />
             </div>
@@ -845,10 +1006,8 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
                       <TableHead>Name</TableHead>
                       <TableHead>Email</TableHead>
                       <TableHead>Phone</TableHead>
-                      <TableHead>Passport</TableHead>
                       <TableHead>Registered</TableHead>
                       <TableHead>Orders</TableHead>
-                      <TableHead>Team</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -858,12 +1017,8 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
                         <TableCell>{customer.name}</TableCell>
                         <TableCell>{customer.email}</TableCell>
                         <TableCell>{customer.phone}</TableCell>
-                        <TableCell>{customer.passportNumber}</TableCell>
                         <TableCell>{customer.registeredDate}</TableCell>
                         <TableCell>{customer.totalOrders}</TableCell>
-                        <TableCell>
-                          <Badge className="bg-blue-100 text-blue-800">{customer.assignedTeam || 'Unassigned'}</Badge>
-                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -891,8 +1046,8 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
                             <div className="flex items-center gap-3 mb-3">
                               <h3>{order.id}</h3>
                               {getStatusBadge(order.status)}
-                              <Badge className={order.paymentStatus === 'paid' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}>
-                                {order.paymentStatus}
+                              <Badge className={order.paymentStatus === 'paid' ? 'bg-green-100 text-green-800' : order.paymentStatus === 'pending' ? 'bg-yellow-100 text-yellow-800' : 'bg-gray-100 text-gray-800'}>
+                                {order.paymentStatus || 'Unpaid'}
                               </Badge>
                             </div>
                             <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
@@ -931,31 +1086,36 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
-                                <SelectItem value="negotiation">Negotiation</SelectItem>
-                                <SelectItem value="booking">Booking</SelectItem>
-                                <SelectItem value="confirmation">Confirmation</SelectItem>
-                                <SelectItem value="payment">Payment</SelectItem>
-                                <SelectItem value="chassis">Chassis</SelectItem>
-                                <SelectItem value="control">Control</SelectItem>
-                                <SelectItem value="loaded">Loaded</SelectItem>
-                                <SelectItem value="in_transit">In Transit</SelectItem>
-                                <SelectItem value="arrived">Arrived</SelectItem>
-                                <SelectItem value="delivered">Delivered</SelectItem>
+                                <SelectItem value="at_the_supplier">At the Supplier</SelectItem>
+                                <SelectItem value="chinese_port">Chinise port</SelectItem>
+                                <SelectItem value="in_transit">Intransit</SelectItem>
+                                <SelectItem value="algerian_port">Algerian Port</SelectItem>
+                                <SelectItem value="custom_clearance">Costom clearance</SelectItem>
+                                <SelectItem value="arrived_to_algerian_port">Arrived To Algerien Port</SelectItem>
                               </SelectContent>
                             </Select>
-                            {(order.status === 'loaded' || order.status === 'in_transit') && (
+                            {order.paymentStatus === 'pending' && (
+                              <Button
+                                className="bg-green-600 hover:bg-green-700 text-white"
+                                size="sm"
+                                onClick={() => handleConfirmPayment(order.id)}
+                              >
+                                <CheckCircle className="w-4 h-4 mr-2" />
+                                Confirm Payment
+                              </Button>
+                            )}
+                            {(order.status === 'in_transit' || order.status === 'algerian_port') && (
                               <Button
                                 variant="outline"
                                 size="sm"
                                 onClick={() => {
                                   setSelectedOrder(order);
-                                  setTrackingData(order.tracking || {
-                                    containerNumber: '',
-                                    vesselName: '',
-                                    departurePort: '',
-                                    arrivalPort: '',
-                                    departureDate: '',
-                                    arrivalDate: '',
+                                  setTrackingData({
+                                    containerNumber: order.tracking?.containerNumber || '',
+                                    vesselName: order.tracking?.vesselName || '',
+                                    departureDate: order.tracking?.departureDate || '',
+                                    arrivalDate: order.tracking?.arrivalDate || '',
+                                    currentLocation: order.tracking?.currentLocation || '',
                                   });
                                   setTrackingDialogOpen(true);
                                 }}
@@ -987,6 +1147,7 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
                 <Button 
                   className="mb-4"
                   onClick={() => {
+                    setEditingVehicleId(null);
                     setVehicleFormData({
                       brand: '',
                       model: '',
@@ -1013,6 +1174,7 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
                       <TableHead>Price (DZD)</TableHead>
                       <TableHead>Stock</TableHead>
                       <TableHead>Type</TableHead>
+                      <TableHead>Actions</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -1025,6 +1187,24 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
                         <TableCell>{vehicle.price.toLocaleString()}</TableCell>
                         <TableCell>{vehicle.stock}</TableCell>
                         <TableCell>{getStatusBadge(vehicle.type)}</TableCell>
+                        <TableCell>
+                          <div className="flex gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleEditVehicle(vehicle)}
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleDeleteVehicle(vehicle.id)}
+                            >
+                              <Trash2 className="w-4 h-4 text-red-500" />
+                            </Button>
+                          </div>
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -1153,7 +1333,7 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
               <CardContent>
                 <Alert className="mb-6">
                   <AlertDescription>
-                    Bonuses are automatically generated when orders reach "Loaded" or "In Transit" status
+                    Bonuses are automatically generated when orders reach "Arrived To Algerian Port" status
                   </AlertDescription>
                 </Alert>
                 <Table>
@@ -1182,7 +1362,7 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
                         <TableCell colSpan={9} className="text-center py-8">
                           <p className="text-gray-500 mb-2">No bonuses found.</p>
                           <p className="text-sm text-gray-400">
-                            Bonuses are automatically generated when orders reach "Loaded" or "In Transit" status with assigned employees.
+                            Bonuses are automatically generated when orders reach "Arrived To Algerian Port" status with assigned employees.
                           </p>
                           {error && (
                             <p className="text-sm text-red-500 mt-2">Error: {error}</p>
@@ -1313,11 +1493,11 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
               />
             </div>
             <div className="space-y-2">
-              <Label>Shipping Cost (DZD) *</Label>
+              <Label>ServicesGalore (DZD) *</Label>
               <Input
                 type="number"
-                value={quotationData.shippingCost}
-                onChange={(e) => setQuotationData({ ...quotationData, shippingCost: e.target.value })}
+                value={quotationData.servicesGalore}
+                onChange={(e) => setQuotationData({ ...quotationData, servicesGalore: e.target.value })}
                 required
               />
             </div>
@@ -1330,10 +1510,10 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
                 placeholder="Delivery timeline, warranty details, etc."
               />
             </div>
-            {quotationData.price && quotationData.shippingCost && (
+            {quotationData.price && quotationData.servicesGalore && (
               <div className="bg-blue-50 p-4 rounded-lg">
                 <p className="text-sm text-gray-700">
-                  Total Quotation: {(parseInt(quotationData.price) + parseInt(quotationData.shippingCost)).toLocaleString()} DZD
+                  Total Quotation: {(parseInt(quotationData.price) + parseInt(quotationData.servicesGalore)).toLocaleString()} DZD
                 </p>
               </div>
             )}
@@ -1374,39 +1554,6 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
                 />
               </div>
               <div className="space-y-2">
-                <Label>Departure Port *</Label>
-                <Select
-                  value={trackingData.departurePort}
-                  onValueChange={(value) => setTrackingData({ ...trackingData, departurePort: value })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select port" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Shanghai">Shanghai</SelectItem>
-                    <SelectItem value="Guangzhou">Guangzhou</SelectItem>
-                    <SelectItem value="Shenzhen">Shenzhen</SelectItem>
-                    <SelectItem value="Tianjin">Tianjin</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>Arrival Port *</Label>
-                <Select
-                  value={trackingData.arrivalPort}
-                  onValueChange={(value) => setTrackingData({ ...trackingData, arrivalPort: value })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select port" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Algiers">Algiers</SelectItem>
-                    <SelectItem value="Oran">Oran</SelectItem>
-                    <SelectItem value="Annaba">Annaba</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
                 <Label>Departure Date *</Label>
                 <Input
                   type="date"
@@ -1424,6 +1571,14 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
                   required
                 />
               </div>
+              <div className="space-y-2 col-span-2">
+                <Label>Current Location</Label>
+                <Input
+                  value={trackingData.currentLocation}
+                  onChange={(e) => setTrackingData({ ...trackingData, currentLocation: e.target.value })}
+                  placeholder="e.g., At sea, Algerian Port, etc."
+                />
+              </div>
             </div>
             <Alert>
               <AlertDescription>
@@ -1438,12 +1593,27 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
       </Dialog>
 
       {/* Add New Vehicle Dialog */}
-      <Dialog open={vehicleDialogOpen} onOpenChange={setVehicleDialogOpen}>
+      <Dialog open={vehicleDialogOpen} onOpenChange={(open) => {
+        setVehicleDialogOpen(open);
+        if (!open) {
+          setEditingVehicleId(null);
+          setVehicleFormData({
+            brand: '',
+            model: '',
+            year: '',
+            price: '',
+            stock: '',
+            type: 'new',
+            fuelType: '',
+            transmission: '',
+          });
+        }
+      }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Add New Vehicle</DialogTitle>
+            <DialogTitle>{editingVehicleId ? 'Edit Vehicle' : 'Add New Vehicle'}</DialogTitle>
             <DialogDescription>
-              Add a new vehicle to the inventory
+              {editingVehicleId ? 'Update vehicle information' : 'Add a new vehicle to the inventory'}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCreateVehicle} className="space-y-4">
@@ -1533,7 +1703,7 @@ export function AdminDashboard({ user, language }: AdminDashboardProps) {
               </div>
             </div>
             <Button type="submit" className="w-full">
-              Create Vehicle
+              {editingVehicleId ? 'Update Vehicle' : 'Create Vehicle'}
             </Button>
           </form>
         </DialogContent>
